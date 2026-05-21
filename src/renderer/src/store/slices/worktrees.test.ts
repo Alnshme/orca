@@ -1701,8 +1701,9 @@ describe('fetchAllWorktrees hydration-time purge (design §4.4)', () => {
       }
     } as unknown as Partial<AppState>)
 
-    await store.getState().fetchAllWorktrees()
+    const degradedResult = await store.getState().fetchAllWorktrees()
 
+    expect(degradedResult.canHydrateSession).toBe(true)
     expect(store.getState().hasHydratedWorktreePurge).toBe(false)
     expect(store.getState().tabsByWorktree).toEqual({
       'repoA::/a/stale': [{ id: 'tab-A-stale', worktreeId: 'repoA::/a/stale' }],
@@ -1717,8 +1718,9 @@ describe('fetchAllWorktrees hydration-time purge (design §4.4)', () => {
       return [wtB]
     })
 
-    await store.getState().fetchAllWorktrees()
+    const recoveredResult = await store.getState().fetchAllWorktrees()
 
+    expect(recoveredResult.canHydrateSession).toBe(true)
     expect(store.getState().hasHydratedWorktreePurge).toBe(true)
     expect(store.getState().tabsByWorktree).toEqual({
       'repoB::/b/wt1': [{ id: 'tab-B', worktreeId: 'repoB::/b/wt1' }]
@@ -1740,8 +1742,36 @@ describe('fetchAllWorktrees hydration-time purge (design §4.4)', () => {
       }
     } as unknown as Partial<AppState>)
 
-    await store.getState().fetchAllWorktrees()
+    const result = await store.getState().fetchAllWorktrees()
 
+    expect(result.canHydrateSession).toBe(false)
+    expect(store.getState().hasHydratedWorktreePurge).toBe(false)
+    expect(store.getState().tabsByWorktree).toEqual({
+      'repoA::/a/wt1': [{ id: 'tab-A', worktreeId: 'repoA::/a/wt1' }]
+    })
+  })
+
+  it('reports repo-specific session hydration readiness when an unrelated repo is empty', async () => {
+    const store = createTestStore()
+    const wtA = makeWorktree({ id: 'repoA::/a/wt1', repoId: 'repoA', path: '/a/wt1' })
+
+    mockApi.worktrees.list.mockImplementation(async ({ repoId }: { repoId: string }) =>
+      repoId === 'repoA' ? [wtA] : []
+    )
+
+    store.setState({
+      repos: [repoA, repoB],
+      tabsByWorktree: {
+        'repoA::/a/wt1': [{ id: 'tab-A', worktreeId: 'repoA::/a/wt1' }]
+      }
+    } as unknown as Partial<AppState>)
+
+    const result = await store.getState().fetchAllWorktrees()
+
+    expect(result).toEqual({
+      canHydrateSession: false,
+      repoIdsReadyForSessionHydration: ['repoA']
+    })
     expect(store.getState().hasHydratedWorktreePurge).toBe(false)
     expect(store.getState().tabsByWorktree).toEqual({
       'repoA::/a/wt1': [{ id: 'tab-A', worktreeId: 'repoA::/a/wt1' }]
@@ -1771,8 +1801,9 @@ describe('fetchAllWorktrees hydration-time purge (design §4.4)', () => {
       }
     } as unknown as Partial<AppState>)
 
-    await store.getState().fetchAllWorktrees()
+    const result = await store.getState().fetchAllWorktrees()
 
+    expect(result.canHydrateSession).toBe(true)
     expect(store.getState().hasHydratedWorktreePurge).toBe(true)
     expect(mockApi.worktrees.list).toHaveBeenCalledTimes(2)
     expect(store.getState().tabsByWorktree).toEqual({
