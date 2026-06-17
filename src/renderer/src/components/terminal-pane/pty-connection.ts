@@ -359,9 +359,16 @@ function containsHiddenStartupRendererQuery(data: string): boolean {
   return containsCsiRendererQuery(data) || data.includes('\x1b]10;?') || data.includes('\x1b]11;?')
 }
 
+const HIDDEN_STARTUP_RENDERER_QUERY_WINDOW_MS = 10_000
 const HIDDEN_STARTUP_RENDERER_QUERY_PENDING_CHARS = 64
 const HIDDEN_STARTUP_OSC_COLOR_QUERY_PREFIXES = ['\x1b]10;?', '\x1b]11;?'] as const
-const HIDDEN_STARTUP_RENDERER_QUERY_WINDOW_MS = 10_000
+
+type HiddenStartupRendererQueryExtraction = {
+  statelessQueryData: string
+  statefulQueryData: string
+  pending: string
+  dirtyState: boolean
+}
 
 function findOscTerminatorIndex(data: string, offset: number): number {
   for (let index = offset; index < data.length; index++) {
@@ -379,19 +386,37 @@ function findOscTerminatorIndex(data: string, offset: number): number {
 function extractHiddenStartupRendererQueryData(
   data: string,
   pending: string
-): { statelessQueryData: string; statefulQueryData: string; pending: string } {
+): HiddenStartupRendererQueryExtraction {
   const input = pending + data
   let statelessQueryData = ''
   let statefulQueryData = ''
+  let statefulPrelude = ''
+  let dirtyState = false
   let offset = 0
+
+  const markDirty = (): void => {
+    dirtyState = true
+    statefulPrelude = ''
+  }
 
   while (offset < input.length) {
     const candidateIndex = input.indexOf('\x1b', offset)
     if (candidateIndex === -1) {
+      if (offset < input.length) {
+        markDirty()
+      }
       break
     }
+    if (candidateIndex > offset) {
+      markDirty()
+    }
     if (candidateIndex + 1 >= input.length) {
-      return { statelessQueryData, statefulQueryData, pending: input.slice(candidateIndex) }
+      return {
+        statelessQueryData,
+        statefulQueryData,
+        pending: input.slice(candidateIndex),
+        dirtyState
+      }
     }
     if (input.startsWith('\x1b[', candidateIndex)) {
       const finalByteIndex = findCsiFinalByteIndex(input, candidateIndex + 2)
@@ -402,14 +427,22 @@ function extractHiddenStartupRendererQueryData(
           pending: input.slice(
             candidateIndex,
             candidateIndex + HIDDEN_STARTUP_RENDERER_QUERY_PENDING_CHARS
-          )
+          ),
+          dirtyState
         }
       }
       const sequence = input.slice(candidateIndex, finalByteIndex + 1)
       if (isStatelessRendererReplyCsiQuery(sequence)) {
         statelessQueryData += sequence
       } else if (isStatefulRendererReplyCsiQuery(sequence)) {
-        statefulQueryData += sequence
+        if (!dirtyState) {
+          statefulQueryData += statefulPrelude + sequence
+        }
+        statefulPrelude = ''
+      } else if (!dirtyState && isSafeStatefulRendererQueryPreludeCsi(sequence)) {
+        statefulPrelude += sequence
+      } else {
+        markDirty()
       }
       offset = finalByteIndex + 1
       continue
@@ -424,9 +457,16 @@ function extractHiddenStartupRendererQueryData(
         if (
           HIDDEN_STARTUP_OSC_COLOR_QUERY_PREFIXES.some((prefix) => prefix.startsWith(remaining))
         ) {
-          return { statelessQueryData, statefulQueryData, pending: remaining }
+          return { statelessQueryData, statefulQueryData, pending: remaining, dirtyState }
         }
-        offset = candidateIndex + 2
+        const terminatorIndex = findOscTerminatorIndex(input, candidateIndex + 2)
+        if (terminatorIndex === -1) {
+          return { statelessQueryData, statefulQueryData, pending: remaining, dirtyState }
+        }
+        if (!isTitleOscSequence(input, candidateIndex)) {
+          markDirty()
+        }
+        offset = terminatorIndex
         continue
       }
 
@@ -438,7 +478,8 @@ function extractHiddenStartupRendererQueryData(
           pending: input.slice(
             candidateIndex,
             candidateIndex + HIDDEN_STARTUP_RENDERER_QUERY_PENDING_CHARS
-          )
+          ),
+          dirtyState
         }
       }
       statelessQueryData += input.slice(candidateIndex, terminatorIndex)
@@ -451,16 +492,32 @@ function extractHiddenStartupRendererQueryData(
         prefix.startsWith(input.slice(candidateIndex))
       )
     ) {
-      return { statelessQueryData, statefulQueryData, pending: input.slice(candidateIndex) }
+      return {
+        statelessQueryData,
+        statefulQueryData,
+        pending: input.slice(candidateIndex),
+        dirtyState
+      }
     }
 
-    {
-      offset = candidateIndex + 1
-      continue
-    }
+    markDirty()
+    offset = candidateIndex + 1
   }
 
-  return { statelessQueryData, statefulQueryData, pending: '' }
+  if (statefulPrelude) {
+    markDirty()
+  }
+  return { statelessQueryData, statefulQueryData, pending: '', dirtyState }
+}
+
+function isTitleOscSequence(data: string, startIndex: number): boolean {
+  const command = data.charCodeAt(startIndex + 2)
+  return (
+    data.charCodeAt(startIndex) === 0x1b &&
+    data.charCodeAt(startIndex + 1) === 0x5d &&
+    (command === 0x30 || command === 0x31 || command === 0x32) &&
+    data.charCodeAt(startIndex + 3) === 0x3b
+  )
 }
 
 function containsCsiRendererQuery(data: string): boolean {
@@ -498,6 +555,14 @@ function isStatelessRendererReplyCsiQuery(sequence: string): boolean {
 
 function isStatefulRendererReplyCsiQuery(sequence: string): boolean {
   return sequence === '\x1b[6n' || (sequence.startsWith('\x1b[?') && sequence.endsWith('$p'))
+}
+
+function isSafeStatefulRendererQueryPreludeCsi(sequence: string): boolean {
+  const final = sequence.at(-1)
+  if (final !== 'H' && final !== 'f') {
+    return false
+  }
+  return /^[0-9;]*$/.test(sequence.slice(2, -1))
 }
 
 let codexRestartNoticePresenceSource: Record<
@@ -752,6 +817,10 @@ function getSequenceAcrossBoundaryPrefix(
     }
   }
   return null
+}
+
+function isPendingSequencePrefix(data: string, sequence: string): boolean {
+  return data.length > 0 && data.length < sequence.length && sequence.startsWith(data)
 }
 
 function containsCursorPositionSequence(data: string): boolean {
@@ -2397,10 +2466,12 @@ export function connectPanePty(
     let foregroundImmediateBudgetWindowStart = 0
     let hiddenMode2031ScanTail = ''
     const shouldSnapshotHiddenCodexOutput = shouldKeepHiddenStartupRendererQueriesLive(paneStartup)
-    const hiddenStartupRendererQueryWindowEndsAt = shouldSnapshotHiddenCodexOutput
+    const hiddenStartupRendererQueryWindowExpiresAt = shouldSnapshotHiddenCodexOutput
       ? Date.now() + HIDDEN_STARTUP_RENDERER_QUERY_WINDOW_MS
       : 0
     let hiddenStartupRendererQueryPending = ''
+    let hiddenStartupRendererQueryPtyId: string | null = null
+    let hiddenStartupRendererStateDirty = false
 
     function canUseMainBufferSnapshot(ptyId: string | null): ptyId is string {
       return Boolean(ptyId) && !isRemoteRuntimePtyId(ptyId)
@@ -2436,8 +2507,8 @@ export function connectPanePty(
     function isHiddenStartupDeliveryGateHoldActive(): boolean {
       return (
         shouldSnapshotHiddenCodexOutput &&
-        !shouldWritePtyOutputForeground(deps.isVisibleRef.current) &&
-        Date.now() <= hiddenStartupRendererQueryWindowEndsAt
+        Date.now() < hiddenStartupRendererQueryWindowExpiresAt &&
+        !shouldWritePtyOutputForeground(deps.isVisibleRef.current)
       )
     }
 
@@ -2677,7 +2748,7 @@ export function connectPanePty(
         !foreground &&
         canUseHiddenOutputSnapshot(transport.getPtyId()) &&
         shouldSnapshotHiddenCodexOutput &&
-        (opts?.hiddenStartupRendererQuery === true || containsHiddenStartupRendererQuery(data))
+        opts?.hiddenStartupRendererQuery === true
       const synchronizedOutputStarted =
         shouldProtectNativeWindowsSynchronizedOutput &&
         foreground &&
@@ -2746,6 +2817,7 @@ export function connectPanePty(
     }
 
     function writeHiddenStartupRendererQueries(data: string): void {
+      const wasDirty = hiddenStartupRendererStateDirty
       const extracted = extractHiddenStartupRendererQueryData(
         data,
         hiddenStartupRendererQueryPending
@@ -2756,12 +2828,35 @@ export function connectPanePty(
           hiddenStartupRendererQuery: true
         })
       }
-      // Stateful hidden queries require ordered terminal state. If this pane's
-      // hidden xterm is dirty, skipping is safer than sending stale CPR/DECRQM.
+      // Why: stateful replies are safe only while we know every state-changing
+      // byte since startup was replayed into this hidden xterm. Once dirty,
+      // skip CPR/DECRQM and let reveal restore from the model instead.
+      if (!wasDirty && extracted.statefulQueryData) {
+        writePtyOutputToXterm(extracted.statefulQueryData, false, {
+          hiddenStartupRendererQuery: true
+        })
+      }
+      if (extracted.dirtyState) {
+        hiddenStartupRendererStateDirty = true
+      }
+    }
+
+    function syncHiddenStartupRendererQueryPty(ptyId: string | null): void {
+      if (hiddenStartupRendererQueryPtyId !== null && hiddenStartupRendererQueryPtyId !== ptyId) {
+        hiddenStartupRendererQueryPending = ''
+        hiddenStartupRendererStateDirty = false
+      }
+      hiddenStartupRendererQueryPtyId = ptyId
     }
 
     function isHiddenStartupRendererQueryWindowActive(): boolean {
-      return shouldSnapshotHiddenCodexOutput && hiddenStartupRendererQueryPending.length > 0
+      return (
+        shouldSnapshotHiddenCodexOutput &&
+        // Why: non-query bytes during the startup window can dirty hidden xterm
+        // state, so the parser must observe them before answering CPR/DECRQM.
+        (Date.now() < hiddenStartupRendererQueryWindowExpiresAt ||
+          hiddenStartupRendererQueryPending.length > 0)
+      )
     }
 
     function takeHiddenStartupRendererQueryPendingForForeground(data: string): {
@@ -3072,6 +3167,8 @@ export function connectPanePty(
     function clearHiddenOutputRestoreState(): void {
       clearPendingLiveChunksDuringRestore()
       hiddenStartupRendererQueryPending = ''
+      hiddenStartupRendererQueryPtyId = null
+      hiddenStartupRendererStateDirty = false
       hiddenOutputRestoreNeeded = false
       hiddenOutputRestorePtyId = null
       hiddenOutputRestoreGeneration += 1
@@ -3387,6 +3484,8 @@ export function connectPanePty(
       if (foreground && hiddenMode2031ScanTail) {
         respondToSkippedMode2031Subscribe(data)
       }
+      const dataPtyId = transport.getPtyId()
+      syncHiddenStartupRendererQueryPty(dataPtyId)
       // Why: a hidden Codex query can be split just before visibility changes;
       // xterm needs the completed query, while other bytes still follow restore.
       const pendingForegroundQuery = foreground
@@ -3402,9 +3501,15 @@ export function connectPanePty(
           hiddenStartupRendererQuery: true
         })
       }
+      if (
+        foreground &&
+        pendingForegroundQuery?.statefulQueryData &&
+        canUseHiddenOutputSnapshot(dataPtyId)
+      ) {
+        markHiddenOutputRestoreNeeded()
+      }
       const restoreAppliesToCurrentPty =
-        hiddenOutputRestorePtyId !== null && transport.getPtyId() === hiddenOutputRestorePtyId
-      const dataPtyId = transport.getPtyId()
+        hiddenOutputRestorePtyId !== null && dataPtyId === hiddenOutputRestorePtyId
       if (synchronizedHiddenOutputPtyId !== dataPtyId) {
         // Why: DEC 2026 state is per PTY stream; a restarted/reattached PTY
         // must not inherit synchronized classification from the old shell.
@@ -3415,6 +3520,10 @@ export function connectPanePty(
       const hiddenSynchronizedScanData = synchronizedHiddenOutputScanTail + data
       const synchronizedOutputStarted = containsSynchronizedOutputStart(hiddenSynchronizedScanData)
       const synchronizedOutputEnded = containsSynchronizedOutputEnd(hiddenSynchronizedScanData)
+      const pendingSynchronizedStartPrefix =
+        !foreground &&
+        !synchronizedHiddenOutputActive &&
+        isPendingSequencePrefix(hiddenSynchronizedScanData, SYNCHRONIZED_OUTPUT_START_SEQUENCE)
       // Why: if a DEC 2026 marker spans chunks, xterm may already hold the
       // first bytes of that escape. Complete that boundary live, then skip.
       const splitSynchronizedBoundaryPrefix = !foreground
@@ -3434,6 +3543,12 @@ export function connectPanePty(
         !foreground &&
         (synchronizedHiddenOutputActive || synchronizedOutputStarted || synchronizedOutputEnded)
       const hiddenStartupRendererQueryWindowActive = isHiddenStartupRendererQueryWindowActive()
+      const shouldExtractHiddenStartupRendererQueries =
+        !foreground &&
+        shouldSnapshotHiddenCodexOutput &&
+        (hiddenStartupRendererQueryWindowActive ||
+          hiddenStartupRendererQueryPending.length > 0 ||
+          containsHiddenStartupRendererQuery(data))
       const canRestoreHiddenOutput = canUseHiddenOutputSnapshot(transport.getPtyId())
       const hiddenMode2031CandidateScan = !foreground
         ? scanMode2031Sequences(hiddenMode2031ScanTail, data)
@@ -3454,7 +3569,17 @@ export function connectPanePty(
           allowSynchronizedModelRestore: true,
           data
         })
-      if (shouldSkipHiddenOutput && !splitSynchronizedBoundary) {
+      if (!foreground && hiddenDeliveryMarkedHidden && isHiddenDeliveryGateManagedPty(dataPtyId)) {
+        markHiddenOutputRestoreNeeded()
+      }
+      if (shouldExtractHiddenStartupRendererQueries) {
+        writeHiddenStartupRendererQueries(data)
+        respondToSkippedMode2031Subscribe(data)
+        recordHiddenRendererLiveOutput(data.length, 'startup-window')
+      } else if (pendingSynchronizedStartPrefix) {
+        recordHiddenRendererLiveOutput(data.length, 'split-boundary')
+        writePtyOutputToXterm(data, false)
+      } else if (shouldSkipHiddenOutput && !splitSynchronizedBoundary) {
         skipHiddenRendererOutput(data)
       } else if (synchronizedHiddenOutput) {
         if (!foreground) {
