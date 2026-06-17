@@ -24,10 +24,6 @@ async function flushAsyncTicks(count = 6): Promise<void> {
   }
 }
 
-// Why: rich hidden-model restore supersedes these legacy renderer-skip grammar
-// assertions; PR #5170 deletes the grammar and removes this block entirely.
-const itLegacyHiddenSkipGrammar = it.skip
-
 const toastInfo = vi.fn()
 const LEAF_1 = '11111111-1111-4111-8111-111111111111' as const
 const LEAF_2 = '22222222-2222-4222-8222-222222222222' as const
@@ -3383,120 +3379,53 @@ describe('connectPanePty', () => {
     expect(transport.sendInput).not.toHaveBeenCalled()
   })
 
-  itLegacyHiddenSkipGrammar(
-    'keeps non-visible local PTY bytes on the live xterm path for release',
-    async () => {
-      const pendingTimeouts: (() => void)[] = []
-      const originalSetTimeout = globalThis.setTimeout
-      globalThis.setTimeout = vi.fn((fn: () => void) => {
-        pendingTimeouts.push(fn)
-        return 999 as unknown as ReturnType<typeof setTimeout>
-      }) as unknown as typeof setTimeout
+  // Why: Phase 6 deleted the hidden-skip eligibility grammar. With the kill
+  // switch off, EVERY hidden chunk — plain, control-heavy, rich glyphs,
+  // synchronized frames, embedded queries — rides the bounded background
+  // scheduler queue and parses in xterm; nothing is content-scanned per chunk.
+  it('queues hidden PTY bytes on the background scheduler without per-chunk scanning', async () => {
+    const { connectPanePty } = await import('./pty-connection')
+    const transport = createMockTransport('pty-id')
+    const capturedDataCallback: { current: ((data: string) => void) | null } = { current: null }
+    transport.connect.mockImplementation(async ({ callbacks }: { callbacks: ConnectCallbacks }) => {
+      capturedDataCallback.current = callbacks.onData ?? null
+      return 'pty-id'
+    })
+    transportFactoryQueue.push(transport)
 
-      try {
-        const { connectPanePty } = await import('./pty-connection')
-        const transport = createMockTransport('pty-id')
-        const capturedDataCallback: { current: ((data: string) => void) | null } = { current: null }
-        transport.connect.mockImplementation(
-          async ({ callbacks }: { callbacks: ConnectCallbacks }) => {
-            capturedDataCallback.current = callbacks.onData ?? null
-            return 'pty-id'
-          }
-        )
-        transportFactoryQueue.push(transport)
+    const pane = createPane(1)
+    const manager = createManager(1)
+    const deps = createDeps({
+      isVisibleRef: { current: false }
+    })
 
-        const pane = createPane(1)
-        const manager = createManager(1)
-        const deps = createDeps({
-          isVisibleRef: { current: false }
-        })
+    connectPanePty(pane as never, manager as never, deps as never)
+    await flushAsyncTicks(6)
 
-        connectPanePty(pane as never, manager as never, deps as never)
-        await flushAsyncTicks(6)
-
-        expect(capturedDataCallback.current).not.toBeNull()
-        capturedDataCallback.current?.('hello\r\n')
-        expect(pane.terminal.write).not.toHaveBeenCalledWith('hello\r\n')
-
-        for (const fn of pendingTimeouts) {
-          fn()
-        }
-
-        expect(pane.terminal.write).toHaveBeenCalledWith('hello\r\n')
-      } finally {
-        globalThis.setTimeout = originalSetTimeout
+    expect(capturedDataCallback.current).not.toBeNull()
+    vi.useFakeTimers()
+    try {
+      const hiddenChunks = [
+        'plain hidden text\r\n',
+        '\x1b[2J\x1b[Hcontrol redraw\r\n',
+        '\x1b[2J\x1b[H╭ table 😀 ╮\r\n',
+        '\x1b[?2026h| Sam Syntax | 😀 |\r\n\x1b[?2026l',
+        '\x1b[?2026h\x1b[6n'
+      ]
+      for (const chunk of hiddenChunks) {
+        capturedDataCallback.current?.(chunk)
       }
-    }
-  )
 
-  it('keeps visually rich hidden PTY bytes on the live xterm path', async () => {
-    const { connectPanePty } = await import('./pty-connection')
-    const transport = createMockTransport('pty-id')
-    const capturedDataCallback: { current: ((data: string) => void) | null } = { current: null }
-    transport.connect.mockImplementation(async ({ callbacks }: { callbacks: ConnectCallbacks }) => {
-      capturedDataCallback.current = callbacks.onData ?? null
-      return 'pty-id'
-    })
-    transportFactoryQueue.push(transport)
-
-    const pane = createPane(1)
-    const manager = createManager(1)
-    const deps = createDeps({
-      isVisibleRef: { current: false }
-    })
-
-    connectPanePty(pane as never, manager as never, deps as never)
-    await flushAsyncTicks(6)
-
-    expect(capturedDataCallback.current).not.toBeNull()
-    vi.useFakeTimers()
-    try {
-      const hiddenTuiChunk = '\x1b[2J\x1b[H╭ table 😀 ╮\r\n'
-      capturedDataCallback.current?.(hiddenTuiChunk)
-
-      expect(pane.terminal.write).not.toHaveBeenCalledWith(hiddenTuiChunk)
+      // Background path defers writes; nothing is written synchronously.
+      expect(pane.terminal.write).not.toHaveBeenCalled()
       vi.advanceTimersByTime(50)
-      expect(pane.terminal.write).toHaveBeenCalledWith(hiddenTuiChunk)
+      // The drain may coalesce queued chunks into one write — assert content.
+      const written = pane.terminal.write.mock.calls.map((call) => String(call[0])).join('')
+      for (const chunk of hiddenChunks) {
+        expect(written).toContain(chunk)
+      }
+      // No model restore is latched for bounded hidden output.
       expect(window.api.pty.getMainBufferSnapshot).not.toHaveBeenCalled()
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('skips every chunk of a rich hidden synchronized frame for model-backed restore', async () => {
-    const { connectPanePty } = await import('./pty-connection')
-    const transport = createMockTransport('pty-id')
-    const capturedDataCallback: { current: ((data: string) => void) | null } = { current: null }
-    transport.connect.mockImplementation(async ({ callbacks }: { callbacks: ConnectCallbacks }) => {
-      capturedDataCallback.current = callbacks.onData ?? null
-      return 'pty-id'
-    })
-    transportFactoryQueue.push(transport)
-
-    const pane = createPane(1)
-    const manager = createManager(1)
-    const deps = createDeps({
-      isVisibleRef: { current: false }
-    })
-
-    connectPanePty(pane as never, manager as never, deps as never)
-    await flushAsyncTicks(6)
-
-    expect(capturedDataCallback.current).not.toBeNull()
-    vi.useFakeTimers()
-    try {
-      const startChunk = '\x1b[?2026h\x1b[2J\x1b[Hsafe heading\r\n'
-      const richChunk = '| Sam Syntax | 😀 |\r\n'
-      const tailChunk = 'LONG_TABLE_SCROLL_RESTORE_marker\r\n\x1b[?2026l'
-
-      capturedDataCallback.current?.(startChunk)
-      capturedDataCallback.current?.(richChunk)
-      capturedDataCallback.current?.(tailChunk)
-
-      vi.advanceTimersByTime(50)
-      expect(pane.terminal.write).not.toHaveBeenCalledWith(expect.stringContaining(startChunk))
-      expect(pane.terminal.write).not.toHaveBeenCalledWith(expect.stringContaining(richChunk))
-      expect(pane.terminal.write).not.toHaveBeenCalledWith(expect.stringContaining(tailChunk))
     } finally {
       vi.useRealTimers()
     }
@@ -3561,6 +3490,11 @@ describe('connectPanePty', () => {
       dataCallback('hidden output\r\n', { seq: 16, rawLength: 16 })
       expect(setHiddenRendererPty).toHaveBeenCalledWith('pty-id', true)
 
+      // Why: with the skip grammar gone, gated drops latch the restore via
+      // main's out-of-band marker, not a renderer-side content scan.
+      const { _dispatchPtyModelRestoreNeededForTest } = await import('./pty-model-restore-channel')
+      _dispatchPtyModelRestoreNeededForTest({ id: 'pty-id', reason: 'hidden-drop', markerSeq: 64 })
+
       // Reveal rides the visible-resume backlog recovery hook.
       ;(deps.isVisibleRef as { current: boolean }).current = true
       const { requestTerminalBacklogRecovery } =
@@ -3598,56 +3532,33 @@ describe('connectPanePty', () => {
       expect(setHiddenRendererPty).toHaveBeenLastCalledWith('pty-id', true)
     })
 
-    it('never marks hidden while the codex startup renderer-query window is active', async () => {
+    it('marks hidden codex panes immediately — no startup renderer-query window remains', async () => {
       enableMainAuthority()
-      // Why: only fake the clock — the default fake set would also replace
-      // the suite's synchronous requestAnimationFrame mock and the deferred
-      // connect frame would never run.
-      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
-      try {
-        const deps = createDeps({
-          isVisibleRef: { current: false },
-          startup: { command: 'codex' }
-        })
-        const { transport, dataCallback } = await connectHiddenPane(deps)
-        const setHiddenRendererPty = getSetHiddenRendererPtyMock()
-        const transportOptions = createdTransportOptions.at(-1) as {
-          onPtySpawn?: (ptyId: string) => void
-        }
-        transportOptions.onPtySpawn?.('pty-id')
-        const factsHandler = await import('./terminal-side-effect-facts-handler')
-
-        dataCallback('startup probe output\r\n')
-        expect(setHiddenRendererPty).not.toHaveBeenCalledWith('pty-id', true)
-
-        // Why: the fact is the sole 2031 responder for gate-managed PTYs —
-        // even during the startup window (the xterm-side CSI reply is
-        // suppressed by the lifecycle for these panes), so a fact racing the
-        // hidden mark can never produce zero or two replies.
-        factsHandler._dispatchTerminalSideEffectBatchForTest({
-          ptyId: 'pty-id',
-          seq: 8,
-          facts: [{ kind: '2031-subscribe' }]
-        })
-        expect(transport.sendInput).toHaveBeenCalledTimes(1)
-        expect(transport.sendInput).toHaveBeenCalledWith('\x1b[?997;1n')
-
-        // Why: after the 10s window lapses, hidden output gates normally.
-        vi.advanceTimersByTime(10_001)
-        dataCallback('post window output\r\n')
-        expect(setHiddenRendererPty).toHaveBeenLastCalledWith('pty-id', true)
-
-        // Gated now — a new subscribe fact still gets exactly one reply.
-        factsHandler._dispatchTerminalSideEffectBatchForTest({
-          ptyId: 'pty-id',
-          seq: 16,
-          facts: [{ kind: '2031-subscribe' }]
-        })
-        expect(transport.sendInput).toHaveBeenCalledTimes(2)
-        expect(transport.sendInput).toHaveBeenLastCalledWith('\x1b[?997;1n')
-      } finally {
-        vi.useRealTimers()
+      const deps = createDeps({
+        isVisibleRef: { current: false },
+        startup: { command: 'codex' }
+      })
+      const { transport, dataCallback } = await connectHiddenPane(deps)
+      const setHiddenRendererPty = getSetHiddenRendererPtyMock()
+      const transportOptions = createdTransportOptions.at(-1) as {
+        onPtySpawn?: (ptyId: string) => void
       }
+      transportOptions.onPtySpawn?.('pty-id')
+      const factsHandler = await import('./terminal-side-effect-facts-handler')
+
+      // Why: Phase 6 deleted the 10s codex window — codex startups gate like
+      // any hidden pane and the main responder answers their startup probes.
+      dataCallback('startup probe output\r\n')
+      expect(setHiddenRendererPty).toHaveBeenCalledWith('pty-id', true)
+
+      // The fact stays the sole 2031 responder for gate-managed PTYs.
+      factsHandler._dispatchTerminalSideEffectBatchForTest({
+        ptyId: 'pty-id',
+        seq: 8,
+        facts: [{ kind: '2031-subscribe' }]
+      })
+      expect(transport.sendInput).toHaveBeenCalledTimes(1)
+      expect(transport.sendInput).toHaveBeenCalledWith('\x1b[?997;1n')
     })
 
     it('latches model restore from the out-of-band marker and restores on reveal', async () => {
@@ -3757,12 +3668,12 @@ describe('connectPanePty', () => {
       expect(bindingWithPredicate.isHiddenDeliveryGateManagedPty()).toBe(true)
     })
 
-    it('declares hidden-at-spawn on connect for hidden non-codex panes', async () => {
+    it('declares hidden-at-spawn on connect for hidden panes', async () => {
       enableMainAuthority()
       const deps = createDeps({ isVisibleRef: { current: false } })
       const { transport } = await connectHiddenPane(deps)
       // Why: waiting for the first dataCallback sync left a spawn-time query
-      // window where neither side replied (the non-codex DA1 loss). The flag
+      // window where neither side replied (the spawn-time DA1 loss). The flag
       // lets main mark the PTY hidden before its first byte.
       expect(transport.connect).toHaveBeenCalledWith(
         expect.objectContaining({ initiallyHidden: true })
@@ -3776,16 +3687,21 @@ describe('connectPanePty', () => {
       expect(transport.connect.mock.calls[0]![0]).not.toHaveProperty('initiallyHidden')
     })
 
-    it('never declares hidden-at-spawn while the codex startup window is active', async () => {
+    it('declares hidden-at-spawn for hidden codex panes too', async () => {
       enableMainAuthority()
       const deps = createDeps({
         isVisibleRef: { current: false },
         startup: { command: 'codex' }
       })
       const { transport } = await connectHiddenPane(deps)
-      // Codex startup probes need live renderer delivery for the 10s window;
-      // a spawn-time hidden mark would gate them (codex spawns keep delivery).
-      expect(transport.connect.mock.calls[0]![0]).not.toHaveProperty('initiallyHidden')
+      // Why: the 10s codex startup window is deleted — codex spawns are
+      // main-owned from byte zero, with the model responder answering their
+      // startup probes (including ConPTY's blocking DA1; the main-side pin is
+      // pty.test.ts 'answers DA1 from the model on the first chunk of a
+      // hidden-at-spawn PTY').
+      expect(transport.connect).toHaveBeenCalledWith(
+        expect.objectContaining({ initiallyHidden: true })
+      )
     })
 
     it('does not gate or fact-reply when the hidden-delivery kill switch is off', async () => {
@@ -4094,293 +4010,6 @@ describe('connectPanePty', () => {
     })
   })
 
-  it('skips split hidden synchronized output frames for model-backed restore', async () => {
-    const { connectPanePty } = await import('./pty-connection')
-    const transport = createMockTransport('pty-id')
-    const capturedDataCallback: {
-      current: ((data: string, meta?: { seq?: number; rawLength?: number }) => void) | null
-    } = { current: null }
-    transport.connect.mockImplementation(async ({ callbacks }: { callbacks: ConnectCallbacks }) => {
-      capturedDataCallback.current = callbacks.onData ?? null
-      return 'pty-id'
-    })
-    transportFactoryQueue.push(transport)
-    const getMainBufferSnapshot = window.api.pty.getMainBufferSnapshot as unknown as ReturnType<
-      typeof vi.fn
-    >
-    getMainBufferSnapshot.mockResolvedValue({
-      data: 'snapshot table\r\nLONG_TABLE_SCROLL_RESTORE_marker\r\n',
-      cols: 100,
-      rows: 30,
-      seq: 80
-    })
-
-    const pane = createPane(1)
-    const manager = createManager(1)
-    const deps = createDeps({
-      isVisibleRef: { current: false },
-      startup: { command: 'codex' }
-    })
-
-    connectPanePty(pane as never, manager as never, deps as never)
-    await flushAsyncTicks(6)
-
-    expect(capturedDataCallback.current).not.toBeNull()
-    const startChunk = '\x1b[?2026h'
-    const plainRowChunk = '| Sam Syntax | Compiler | Online |\r\n'
-    const endChunk = 'LONG_TABLE_SCROLL_RESTORE_marker\r\n\x1b[?2026l'
-
-    vi.useFakeTimers()
-    try {
-      capturedDataCallback.current?.(startChunk, {
-        seq: startChunk.length,
-        rawLength: startChunk.length
-      })
-      capturedDataCallback.current?.(plainRowChunk, {
-        seq: startChunk.length + plainRowChunk.length,
-        rawLength: plainRowChunk.length
-      })
-      capturedDataCallback.current?.(endChunk, {
-        seq: startChunk.length + plainRowChunk.length + endChunk.length,
-        rawLength: endChunk.length
-      })
-
-      vi.advanceTimersByTime(50)
-      expect(getMainBufferSnapshot).not.toHaveBeenCalled()
-      expect(pane.terminal.write).not.toHaveBeenCalledWith(expect.stringContaining(startChunk))
-      expect(pane.terminal.write).not.toHaveBeenCalledWith(expect.stringContaining(plainRowChunk))
-      expect(pane.terminal.write).not.toHaveBeenCalledWith(expect.stringContaining(endChunk))
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('detects split hidden synchronized starts before skipping later payload', async () => {
-    const { connectPanePty } = await import('./pty-connection')
-    const transport = createMockTransport('pty-id')
-    const capturedDataCallback: { current: ((data: string) => void) | null } = { current: null }
-    transport.connect.mockImplementation(async ({ callbacks }: { callbacks: ConnectCallbacks }) => {
-      capturedDataCallback.current = callbacks.onData ?? null
-      return 'pty-id'
-    })
-    transportFactoryQueue.push(transport)
-
-    const pane = createPane(1)
-    const manager = createManager(1)
-    const deps = createDeps({
-      isVisibleRef: { current: false }
-    })
-
-    connectPanePty(pane as never, manager as never, deps as never)
-    await flushAsyncTicks(6)
-
-    expect(capturedDataCallback.current).not.toBeNull()
-    const splitStartHead = '\x1b[?20'
-    const splitStartTail = '26h\x1b[2J\x1b[H'
-    const payload = 'split synchronized payload\r\n\x1b[?2026l'
-
-    vi.useFakeTimers()
-    try {
-      capturedDataCallback.current?.(splitStartHead)
-      capturedDataCallback.current?.(splitStartTail)
-      capturedDataCallback.current?.(payload)
-
-      vi.advanceTimersByTime(50)
-      expect(pane.terminal.write).toHaveBeenCalledWith(expect.stringContaining(splitStartHead))
-      expect(pane.terminal.write).toHaveBeenCalledWith(expect.stringContaining(splitStartTail))
-      expect(pane.terminal.write).not.toHaveBeenCalledWith(expect.stringContaining(payload))
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('clears hidden synchronized state when the end marker arrives while visible', async () => {
-    const { connectPanePty } = await import('./pty-connection')
-    const transport = createMockTransport('pty-id')
-    const capturedDataCallback: { current: ((data: string) => void) | null } = { current: null }
-    transport.connect.mockImplementation(async ({ callbacks }: { callbacks: ConnectCallbacks }) => {
-      capturedDataCallback.current = callbacks.onData ?? null
-      return 'pty-id'
-    })
-    transportFactoryQueue.push(transport)
-
-    const pane = createPane(1)
-    const manager = createManager(1)
-    const isVisibleRef = { current: false }
-    const deps = createDeps({ isVisibleRef })
-
-    connectPanePty(pane as never, manager as never, deps as never)
-    await flushAsyncTicks(6)
-
-    expect(capturedDataCallback.current).not.toBeNull()
-    const hiddenSyncQueryChunk = '\x1b[?2026h\x1b[6n'
-    const foregroundEndChunk = 'done\x1b[?2026l'
-    const hiddenWideGlyphChunk = '│ 漢字 ║ 🚀 │\r\n'
-
-    vi.useFakeTimers()
-    try {
-      capturedDataCallback.current?.(hiddenSyncQueryChunk)
-      isVisibleRef.current = true
-      capturedDataCallback.current?.(foregroundEndChunk)
-      isVisibleRef.current = false
-      capturedDataCallback.current?.(hiddenWideGlyphChunk)
-
-      vi.advanceTimersByTime(50)
-      // Why: the synchronized frame ended while visible, so the wide-glyph
-      // hidden output must be judged by the strict plain rules and stay live.
-      expect(pane.terminal.write).toHaveBeenCalledWith(
-        expect.stringContaining(hiddenWideGlyphChunk)
-      )
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('does not inherit hidden synchronized state across PTY restarts', async () => {
-    const { connectPanePty } = await import('./pty-connection')
-    const transport = createMockTransport('pty-id')
-    const capturedDataCallback: { current: ((data: string) => void) | null } = { current: null }
-    transport.connect.mockImplementation(async ({ callbacks }: { callbacks: ConnectCallbacks }) => {
-      capturedDataCallback.current = callbacks.onData ?? null
-      return 'pty-id'
-    })
-    transportFactoryQueue.push(transport)
-
-    const pane = createPane(1)
-    const manager = createManager(1)
-    const deps = createDeps({
-      isVisibleRef: { current: false }
-    })
-
-    connectPanePty(pane as never, manager as never, deps as never)
-    await flushAsyncTicks(6)
-
-    expect(capturedDataCallback.current).not.toBeNull()
-    const hiddenSyncQueryChunk = '\x1b[?2026h\x1b[6n'
-    const hiddenWideGlyphChunk = '│ 漢字 ║ 🚀 │\r\n'
-
-    vi.useFakeTimers()
-    try {
-      capturedDataCallback.current?.(hiddenSyncQueryChunk)
-      ;(transport.attach as unknown as (opts: { existingPtyId: string }) => void)({
-        existingPtyId: 'pty-id-2'
-      })
-      capturedDataCallback.current?.(hiddenWideGlyphChunk)
-
-      vi.advanceTimersByTime(50)
-      expect(pane.terminal.write).toHaveBeenCalledWith(
-        expect.stringContaining(hiddenWideGlyphChunk)
-      )
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('keeps hidden synchronized terminal queries on the live xterm path', async () => {
-    const { connectPanePty } = await import('./pty-connection')
-    const transport = createMockTransport('pty-id')
-    const capturedDataCallback: { current: ((data: string) => void) | null } = { current: null }
-    transport.connect.mockImplementation(async ({ callbacks }: { callbacks: ConnectCallbacks }) => {
-      capturedDataCallback.current = callbacks.onData ?? null
-      return 'pty-id'
-    })
-    transportFactoryQueue.push(transport)
-
-    const pane = createPane(1)
-    const manager = createManager(1)
-    const deps = createDeps({
-      isVisibleRef: { current: false }
-    })
-
-    connectPanePty(pane as never, manager as never, deps as never)
-    await flushAsyncTicks(6)
-
-    const queryChunk = '\x1b[?2026h\x1b[6n'
-    vi.useFakeTimers()
-    try {
-      capturedDataCallback.current?.(queryChunk)
-      vi.advanceTimersByTime(50)
-      expect(pane.terminal.write).toHaveBeenCalledWith(expect.stringContaining(queryChunk))
-      expect(window.api.pty.getMainBufferSnapshot).not.toHaveBeenCalled()
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('restores default hidden rich synchronized output from the headless model', async () => {
-    const { connectPanePty } = await import('./pty-connection')
-    const transport = createMockTransport('pty-id')
-    const capturedDataCallback: {
-      current: ((data: string, meta?: { seq?: number; rawLength?: number }) => void) | null
-    } = { current: null }
-    transport.connect.mockImplementation(async ({ callbacks }: { callbacks: ConnectCallbacks }) => {
-      capturedDataCallback.current = callbacks.onData ?? null
-      return 'pty-id'
-    })
-    transportFactoryQueue.push(transport)
-    const getMainBufferSnapshot = window.api.pty.getMainBufferSnapshot as unknown as ReturnType<
-      typeof vi.fn
-    >
-    const richHiddenFrame = [
-      '\x1b[?2026h',
-      '\x1b[?1049h',
-      '\x1b[2J\x1b[H',
-      '\x1b[?25l',
-      '\x1b[2;36m╭────────────────────────────╮\x1b[0m\r\n',
-      '\x1b[2;36m│ model-backed rich 😀 ███░ │\x1b[0m\r\n',
-      '\x1b[2;36m╰────────────────────────────╯\x1b[0m',
-      '\x1b[6;4H\x1b[?25h',
-      '\x1b[?2026l'
-    ].join('')
-    const visibleTrigger = 'visible-trigger\r\n'
-    getMainBufferSnapshot.mockResolvedValue({
-      data: richHiddenFrame,
-      cols: 96,
-      rows: 18,
-      seq: richHiddenFrame.length + visibleTrigger.length,
-      source: 'headless'
-    })
-
-    const pane = createPane(1)
-    const refresh = vi.fn()
-    const terminal = pane.terminal as typeof pane.terminal & {
-      _core?: { refresh: typeof refresh }
-    }
-    terminal._core = { refresh }
-    terminal.write = vi.fn((_data: string, callback?: () => void) => {
-      callback?.()
-    })
-    const manager = createManager(1)
-    const deps = createDeps({
-      isVisibleRef: { current: false }
-    })
-    const disposable = connectPanePty(pane as never, manager as never, deps as never)
-    await flushAsyncTicks(6)
-
-    capturedDataCallback.current?.(richHiddenFrame, {
-      seq: richHiddenFrame.length,
-      rawLength: richHiddenFrame.length
-    })
-    await flushAsyncTicks(2)
-
-    expect(pane.terminal.write).not.toHaveBeenCalled()
-    expect(getMainBufferSnapshot).not.toHaveBeenCalled()
-
-    ;(deps.isVisibleRef as { current: boolean }).current = true
-    capturedDataCallback.current?.(visibleTrigger, {
-      seq: richHiddenFrame.length + visibleTrigger.length,
-      rawLength: visibleTrigger.length
-    })
-    await flushAsyncTicks(20)
-
-    expect(getMainBufferSnapshot).toHaveBeenCalledWith('pty-id', { scrollbackRows: 5000 })
-    expect(pane.terminal.resize).toHaveBeenCalledWith(96, 18)
-    expect(pane.terminal.write).toHaveBeenCalledWith(richHiddenFrame, expect.any(Function))
-    expect(pane.terminal.write).not.toHaveBeenCalledWith(visibleTrigger, expect.any(Function))
-    expect(refresh).toHaveBeenCalledWith(0, 39, true)
-    disposable.dispose()
-  })
-
   it('queues visible split-pane PTY bytes when the pane is not active', async () => {
     const { connectPanePty } = await import('./pty-connection')
     const transport = createMockTransport()
@@ -4480,94 +4109,7 @@ describe('connectPanePty', () => {
     expect(pane.terminal.write).toHaveBeenCalledWith('backgrounded document output\r\n')
   })
 
-  itLegacyHiddenSkipGrammar(
-    'keeps hidden Codex telemetry startup output parsing briefly',
-    async () => {
-      const { connectPanePty } = await import('./pty-connection')
-      const transport = createMockTransport('pty-id')
-      const capturedDataCallback: { current: ((data: string) => void) | null } = { current: null }
-      transport.connect.mockImplementation(
-        async ({ callbacks }: { callbacks: ConnectCallbacks }) => {
-          capturedDataCallback.current = callbacks.onData ?? null
-          return 'pty-id'
-        }
-      )
-      transportFactoryQueue.push(transport)
-
-      const pane = createPane(1)
-      const manager = createManager(1)
-      const binding = connectPanePty(
-        pane as never,
-        manager as never,
-        createDeps({
-          isVisibleRef: { current: false },
-          startup: {
-            command: 'wrapped-agent',
-            telemetry: {
-              agent_kind: 'codex',
-              launch_source: 'tab_bar_quick_launch',
-              request_kind: 'new'
-            }
-          }
-        }) as never
-      )
-      await flushAsyncTicks(6)
-
-      expect(capturedDataCallback.current).not.toBeNull()
-
-      capturedDataCallback.current?.('\x1b]11;?\x1b\\startup frame\r\n')
-
-      expect(pane.terminal.write).toHaveBeenCalledWith('\x1b]11;?\x1b\\', expect.any(Function))
-      expect(pane.terminal.write).not.toHaveBeenCalledWith(
-        '\x1b]11;?\x1b\\startup frame\r\n',
-        expect.any(Function)
-      )
-
-      binding.dispose()
-    }
-  )
-
-  itLegacyHiddenSkipGrammar(
-    'keeps hidden bare Codex startup commands parsing briefly',
-    async () => {
-      const { connectPanePty } = await import('./pty-connection')
-      const transport = createMockTransport('pty-id')
-      const capturedDataCallback: { current: ((data: string) => void) | null } = { current: null }
-      transport.connect.mockImplementation(
-        async ({ callbacks }: { callbacks: ConnectCallbacks }) => {
-          capturedDataCallback.current = callbacks.onData ?? null
-          return 'pty-id'
-        }
-      )
-      transportFactoryQueue.push(transport)
-
-      const pane = createPane(1)
-      const manager = createManager(1)
-      const binding = connectPanePty(
-        pane as never,
-        manager as never,
-        createDeps({
-          isVisibleRef: { current: false },
-          startup: { command: 'codex' }
-        }) as never
-      )
-      await flushAsyncTicks(6)
-
-      expect(capturedDataCallback.current).not.toBeNull()
-
-      capturedDataCallback.current?.('\x1b]11;?\x1b\\startup frame\r\n')
-
-      expect(pane.terminal.write).toHaveBeenCalledWith('\x1b]11;?\x1b\\', expect.any(Function))
-      expect(pane.terminal.write).not.toHaveBeenCalledWith(
-        '\x1b]11;?\x1b\\startup frame\r\n',
-        expect.any(Function)
-      )
-
-      binding.dispose()
-    }
-  )
-
-  it('skips arbitrary hidden startup output parsing', async () => {
+  it('writes mode 2031 through hidden xterm instead of side-channel answering it', async () => {
     const { connectPanePty } = await import('./pty-connection')
     const transport = createMockTransport('pty-id')
     const capturedDataCallback: { current: ((data: string) => void) | null } = { current: null }
@@ -4576,195 +4118,27 @@ describe('connectPanePty', () => {
       return 'pty-id'
     })
     transportFactoryQueue.push(transport)
-
-    const pane = createPane(1)
-    const manager = createManager(1)
-    const binding = connectPanePty(
-      pane as never,
-      manager as never,
-      createDeps({
-        isVisibleRef: { current: false },
-        startup: { command: 'printf noisy startup' }
-      }) as never
-    )
-    await flushAsyncTicks(6)
-
-    expect(capturedDataCallback.current).not.toBeNull()
-
-    capturedDataCallback.current?.('hidden startup output\r\n')
-
-    expect(pane.terminal.write).not.toHaveBeenCalledWith(
-      'hidden startup output\r\n',
-      expect.any(Function)
-    )
-
-    binding.dispose()
-  })
-
-  itLegacyHiddenSkipGrammar(
-    'side-channel answers mode 2031 when hidden Codex output is snapshot-backed',
-    async () => {
-      const { connectPanePty } = await import('./pty-connection')
-      const transport = createMockTransport('pty-id')
-      const capturedDataCallback: { current: ((data: string) => void) | null } = { current: null }
-      transport.connect.mockImplementation(
-        async ({ callbacks }: { callbacks: ConnectCallbacks }) => {
-          capturedDataCallback.current = callbacks.onData ?? null
-          return 'pty-id'
-        }
-      )
-      transportFactoryQueue.push(transport)
-      mockStoreState = {
-        ...mockStoreState,
-        settings: { ...mockStoreState.settings, theme: 'light' }
-      }
-
-      const pane = createPane(1)
-      const manager = createManager(1)
-      const paneMode2031Ref = { current: new Map<number, boolean>() }
-      const paneLastThemeModeRef = { current: new Map<number, 'dark' | 'light'>() }
-      const binding = connectPanePty(
-        pane as never,
-        manager as never,
-        createDeps({
-          isVisibleRef: { current: false },
-          paneMode2031Ref,
-          paneLastThemeModeRef,
-          startup: { command: 'codex' }
-        }) as never
-      )
-      await flushAsyncTicks(6)
-
-      vi.useFakeTimers()
-      try {
-        capturedDataCallback.current?.('\x1b[?2031h')
-        vi.advanceTimersByTime(50)
-
-        expect(transport.sendInput).toHaveBeenCalledWith('\x1b[?997;2n')
-        expect(paneMode2031Ref.current.get(1)).toBe(true)
-        expect(paneLastThemeModeRef.current.get(1)).toBe('light')
-        expect(pane.terminal.write).not.toHaveBeenCalledWith('\x1b[?2031h')
-      } finally {
-        vi.useRealTimers()
-      }
-
-      binding.dispose()
+    mockStoreState = {
+      ...mockStoreState,
+      settings: { ...mockStoreState.settings, theme: 'light' }
     }
-  )
-
-  itLegacyHiddenSkipGrammar(
-    'answers hidden Codex mode 2031 subscribes split across becoming visible',
-    async () => {
-      const { connectPanePty } = await import('./pty-connection')
-      const transport = createMockTransport('pty-id')
-      const capturedDataCallback: { current: ((data: string) => void) | null } = { current: null }
-      transport.connect.mockImplementation(
-        async ({ callbacks }: { callbacks: ConnectCallbacks }) => {
-          capturedDataCallback.current = callbacks.onData ?? null
-          return 'pty-id'
-        }
-      )
-      transportFactoryQueue.push(transport)
-      mockStoreState = {
-        ...mockStoreState,
-        settings: { ...mockStoreState.settings, theme: 'light' }
-      }
-
-      const isVisibleRef = { current: false }
-      const paneMode2031Ref = { current: new Map<number, boolean>() }
-      const paneLastThemeModeRef = { current: new Map<number, 'dark' | 'light'>() }
-      const pane = createPane(1)
-      const manager = createManager(1)
-      const binding = connectPanePty(
-        pane as never,
-        manager as never,
-        createDeps({
-          isVisibleRef,
-          paneMode2031Ref,
-          paneLastThemeModeRef,
-          startup: { command: 'codex' }
-        }) as never
-      )
-      await flushAsyncTicks(6)
-
-      capturedDataCallback.current?.('\x1b[?20')
-      isVisibleRef.current = true
-      capturedDataCallback.current?.('31h')
-
-      expect(transport.sendInput).toHaveBeenCalledWith('\x1b[?997;2n')
-      expect(paneMode2031Ref.current.get(1)).toBe(true)
-      expect(paneLastThemeModeRef.current.get(1)).toBe('light')
-      expect(pane.terminal.write).not.toHaveBeenCalledWith('31h', expect.any(Function))
-
-      binding.dispose()
-    }
-  )
-
-  it('does not keep mode 2031 subscribed when a skipped hidden chunk unsubscribes last', async () => {
-    const { connectPanePty } = await import('./pty-connection')
-    const transport = createMockTransport('pty-id')
-    const capturedDataCallback: { current: ((data: string) => void) | null } = { current: null }
-    transport.connect.mockImplementation(async ({ callbacks }: { callbacks: ConnectCallbacks }) => {
-      capturedDataCallback.current = callbacks.onData ?? null
-      return 'pty-id'
-    })
-    transportFactoryQueue.push(transport)
-
-    const paneMode2031Ref = { current: new Map<number, boolean>() }
-    const paneLastThemeModeRef = { current: new Map<number, 'dark' | 'light'>() }
-    const pane = createPane(1)
-    const manager = createManager(1)
-    const binding = connectPanePty(
-      pane as never,
-      manager as never,
-      createDeps({
-        isVisibleRef: { current: false },
-        paneMode2031Ref,
-        paneLastThemeModeRef,
-        startup: { command: 'codex' }
-      }) as never
-    )
-    await flushAsyncTicks(6)
-
-    capturedDataCallback.current?.('\x1b[?2031h\x1b[?2031l')
-
-    expect(transport.sendInput).not.toHaveBeenCalledWith(expect.stringMatching(/\?997/))
-    expect(paneMode2031Ref.current.has(1)).toBe(false)
-    expect(paneLastThemeModeRef.current.has(1)).toBe(false)
-
-    binding.dispose()
-  })
-
-  it('keeps hidden Codex redraw floods off the live xterm path', async () => {
-    const { connectPanePty } = await import('./pty-connection')
-    const transport = createMockTransport('pty-id')
-    const capturedDataCallback: { current: ((data: string) => void) | null } = { current: null }
-    transport.connect.mockImplementation(async ({ callbacks }: { callbacks: ConnectCallbacks }) => {
-      capturedDataCallback.current = callbacks.onData ?? null
-      return 'pty-id'
-    })
-    transportFactoryQueue.push(transport)
 
     const pane = createPane(1)
     const manager = createManager(1)
     const binding = connectPanePty(
       pane as never,
       manager as never,
-      createDeps({
-        isVisibleRef: { current: false },
-        startup: { command: 'codex' }
-      }) as never
+      createDeps({ isVisibleRef: { current: false } }) as never
     )
     await flushAsyncTicks(6)
 
     vi.useFakeTimers()
     try {
-      const hiddenCodexRedraw = `\x1b[?2026h\x1b[2J\x1b[H${'codex redraw '.repeat(8_000)}`
-      capturedDataCallback.current?.(hiddenCodexRedraw)
+      capturedDataCallback.current?.('\x1b[?2031h')
       vi.advanceTimersByTime(50)
 
-      expect(pane.terminal.write).not.toHaveBeenCalledWith(hiddenCodexRedraw)
-      expect(window.api.pty.getMainBufferSnapshot).not.toHaveBeenCalled()
+      expect(transport.sendInput).not.toHaveBeenCalled()
+      expect(pane.terminal.write).toHaveBeenCalledWith('\x1b[?2031h')
     } finally {
       vi.useRealTimers()
     }
@@ -4772,661 +4146,35 @@ describe('connectPanePty', () => {
     binding.dispose()
   })
 
-  it('keeps hidden Codex terminal query chunks on the live xterm path', async () => {
+  it('restores overflowed hidden remote runtime output from its serialized snapshot', async () => {
     const { connectPanePty } = await import('./pty-connection')
-    const transport = createMockTransport('pty-id')
-    const capturedDataCallback: { current: ((data: string) => void) | null } = { current: null }
-    transport.connect.mockImplementation(async ({ callbacks }: { callbacks: ConnectCallbacks }) => {
-      capturedDataCallback.current = callbacks.onData ?? null
-      return 'pty-id'
-    })
-    transportFactoryQueue.push(transport)
-
-    const pane = createPane(1)
-    const manager = createManager(1)
-    const binding = connectPanePty(
-      pane as never,
-      manager as never,
-      createDeps({
-        isVisibleRef: { current: false },
-        startup: { command: 'codex' }
-      }) as never
-    )
-    await flushAsyncTicks(6)
-
-    capturedDataCallback.current?.('\x1b[c')
-
-    expect(pane.terminal.write).toHaveBeenCalledWith('\x1b[c', expect.any(Function))
-
-    binding.dispose()
-  })
-
-  itLegacyHiddenSkipGrammar(
-    'keeps only coalesced hidden Codex terminal queries on the live xterm path',
-    async () => {
-      const { connectPanePty } = await import('./pty-connection')
-      const transport = createMockTransport('pty-id')
-      const capturedDataCallback: { current: ((data: string) => void) | null } = { current: null }
-      transport.connect.mockImplementation(
-        async ({ callbacks }: { callbacks: ConnectCallbacks }) => {
-          capturedDataCallback.current = callbacks.onData ?? null
-          return 'pty-id'
-        }
-      )
-      transportFactoryQueue.push(transport)
-
-      const pane = createPane(1)
-      const manager = createManager(1)
-      const binding = connectPanePty(
-        pane as never,
-        manager as never,
-        createDeps({
-          isVisibleRef: { current: false },
-          startup: { command: 'codex' }
-        }) as never
-      )
-      await flushAsyncTicks(6)
-
-      const coalescedChunk = `\x1b[c\x1b[?2026h\x1b[2J\x1b[H${'codex redraw '.repeat(8_000)}`
-      capturedDataCallback.current?.(coalescedChunk)
-
-      expect(pane.terminal.write).toHaveBeenCalledWith('\x1b[c', expect.any(Function))
-      expect(pane.terminal.write).not.toHaveBeenCalledWith(coalescedChunk, expect.any(Function))
-
-      binding.dispose()
-    }
-  )
-
-  itLegacyHiddenSkipGrammar(
-    'keeps split hidden Codex terminal queries on the live xterm path',
-    async () => {
-      const { connectPanePty } = await import('./pty-connection')
-      const transport = createMockTransport('pty-id')
-      const capturedDataCallback: { current: ((data: string) => void) | null } = { current: null }
-      transport.connect.mockImplementation(
-        async ({ callbacks }: { callbacks: ConnectCallbacks }) => {
-          capturedDataCallback.current = callbacks.onData ?? null
-          return 'pty-id'
-        }
-      )
-      transportFactoryQueue.push(transport)
-
-      const pane = createPane(1)
-      const manager = createManager(1)
-      const binding = connectPanePty(
-        pane as never,
-        manager as never,
-        createDeps({
-          isVisibleRef: { current: false },
-          startup: { command: 'codex' }
-        }) as never
-      )
-      await flushAsyncTicks(6)
-
-      capturedDataCallback.current?.('\x1b[')
-      capturedDataCallback.current?.(`c\x1b[?2026h${'codex redraw '.repeat(8_000)}`)
-
-      expect(pane.terminal.write).toHaveBeenCalledWith('\x1b[c', expect.any(Function))
-      expect(pane.terminal.write).not.toHaveBeenCalledWith(
-        `c\x1b[?2026h${'codex redraw '.repeat(8_000)}`,
-        expect.any(Function)
-      )
-
-      binding.dispose()
-    }
-  )
-
-  itLegacyHiddenSkipGrammar(
-    'keeps hidden Codex terminal queries split after ESC on the live xterm path',
-    async () => {
-      const { connectPanePty } = await import('./pty-connection')
-      const transport = createMockTransport('pty-id')
-      const capturedDataCallback: { current: ((data: string) => void) | null } = { current: null }
-      transport.connect.mockImplementation(
-        async ({ callbacks }: { callbacks: ConnectCallbacks }) => {
-          capturedDataCallback.current = callbacks.onData ?? null
-          return 'pty-id'
-        }
-      )
-      transportFactoryQueue.push(transport)
-
-      const pane = createPane(1)
-      const manager = createManager(1)
-      const binding = connectPanePty(
-        pane as never,
-        manager as never,
-        createDeps({
-          isVisibleRef: { current: false },
-          startup: { command: 'codex' }
-        }) as never
-      )
-      await flushAsyncTicks(6)
-
-      capturedDataCallback.current?.('\x1b')
-      capturedDataCallback.current?.(`[c\x1b[?2026h${'codex redraw '.repeat(8_000)}`)
-
-      expect(pane.terminal.write).toHaveBeenCalledWith('\x1b[c', expect.any(Function))
-      expect(pane.terminal.write).not.toHaveBeenCalledWith(
-        `[c\x1b[?2026h${'codex redraw '.repeat(8_000)}`,
-        expect.any(Function)
-      )
-
-      binding.dispose()
-    }
-  )
-
-  itLegacyHiddenSkipGrammar(
-    'flushes pending hidden Codex query prefixes when the pane becomes visible',
-    async () => {
-      const { connectPanePty } = await import('./pty-connection')
-      const transport = createMockTransport('pty-id')
-      const capturedDataCallback: { current: ((data: string) => void) | null } = { current: null }
-      transport.connect.mockImplementation(
-        async ({ callbacks }: { callbacks: ConnectCallbacks }) => {
-          capturedDataCallback.current = callbacks.onData ?? null
-          return 'pty-id'
-        }
-      )
-      transportFactoryQueue.push(transport)
-
-      const isVisibleRef = { current: false }
-      const pane = createPane(1)
-      const manager = createManager(1)
-      const binding = connectPanePty(
-        pane as never,
-        manager as never,
-        createDeps({
-          isVisibleRef,
-          startup: { command: 'codex' }
-        }) as never
-      )
-      try {
-        await flushAsyncTicks(6)
-
-        capturedDataCallback.current?.('\x1b')
-        isVisibleRef.current = true
-        capturedDataCallback.current?.('[c')
-
-        expect(pane.terminal.write).toHaveBeenCalledWith('\x1b[c', expect.any(Function))
-      } finally {
-        binding.dispose()
-      }
-    }
-  )
-
-  itLegacyHiddenSkipGrammar(
-    'keeps split hidden-to-visible Codex stateful queries behind snapshot restore',
-    async () => {
-      const { connectPanePty } = await import('./pty-connection')
-      const transport = createMockTransport('pty-id')
-      const capturedDataCallback: { current: ((data: string) => void) | null } = { current: null }
-      transport.connect.mockImplementation(
-        async ({ callbacks }: { callbacks: ConnectCallbacks }) => {
-          capturedDataCallback.current = callbacks.onData ?? null
-          return 'pty-id'
-        }
-      )
-      transportFactoryQueue.push(transport)
-      const getMainBufferSnapshot = window.api.pty.getMainBufferSnapshot as unknown as ReturnType<
-        typeof vi.fn
-      >
-      getMainBufferSnapshot.mockResolvedValue({
-        data: 'snapshot-before-cpr\r\n',
-        cols: 100,
-        rows: 30
-      })
-
-      const isVisibleRef = { current: false }
-      const pane = createPane(1)
-      const manager = createManager(1)
-      const binding = connectPanePty(
-        pane as never,
-        manager as never,
-        createDeps({
-          isVisibleRef,
-          startup: { command: 'codex' }
-        }) as never
-      )
-      try {
-        await flushAsyncTicks(6)
-
-        capturedDataCallback.current?.('\x1b[6')
-        isVisibleRef.current = true
-        capturedDataCallback.current?.('n')
-        await flushAsyncTicks(20)
-
-        expect(pane.terminal.write).toHaveBeenCalledWith(
-          'snapshot-before-cpr\r\n',
-          expect.any(Function)
-        )
-        expect(pane.terminal.write).toHaveBeenCalledWith('\x1b[6n', expect.any(Function))
-      } finally {
-        binding.dispose()
-      }
-    }
-  )
-
-  it('keeps all visible bytes after a pending hidden ESC becomes non-query output', async () => {
-    const { connectPanePty } = await import('./pty-connection')
-    const transport = createMockTransport('pty-id')
-    const capturedDataCallback: { current: ((data: string) => void) | null } = { current: null }
-    transport.connect.mockImplementation(async ({ callbacks }: { callbacks: ConnectCallbacks }) => {
-      capturedDataCallback.current = callbacks.onData ?? null
-      return 'pty-id'
-    })
-    transportFactoryQueue.push(transport)
-    const getMainBufferSnapshot = window.api.pty.getMainBufferSnapshot as unknown as ReturnType<
-      typeof vi.fn
-    >
-    getMainBufferSnapshot.mockResolvedValue({
-      data: 'snapshot-before-visible\r\n',
-      cols: 100,
-      rows: 30
-    })
-
-    const isVisibleRef = { current: false }
-    const pane = createPane(1)
-    const manager = createManager(1)
-    const binding = connectPanePty(
-      pane as never,
-      manager as never,
-      createDeps({
-        isVisibleRef,
-        startup: { command: 'codex' }
-      }) as never
-    )
-    try {
-      await flushAsyncTicks(6)
-
-      capturedDataCallback.current?.('\x1b')
-      isVisibleRef.current = true
-      capturedDataCallback.current?.('hello')
-      await flushAsyncTicks(20)
-
-      expect(pane.terminal.write).toHaveBeenCalledWith('hello', expect.any(Function))
-      expect(pane.terminal.write).not.toHaveBeenCalledWith('ello', expect.any(Function))
-    } finally {
-      binding.dispose()
-    }
-  })
-
-  itLegacyHiddenSkipGrammar(
-    'keeps split stateful Codex queries live after becoming visible',
-    async () => {
-      const { connectPanePty } = await import('./pty-connection')
-      const transport = createMockTransport('pty-id')
-      const capturedDataCallback: { current: ((data: string) => void) | null } = { current: null }
-      transport.connect.mockImplementation(
-        async ({ callbacks }: { callbacks: ConnectCallbacks }) => {
-          capturedDataCallback.current = callbacks.onData ?? null
-          return 'pty-id'
-        }
-      )
-      transportFactoryQueue.push(transport)
-      const getMainBufferSnapshot = window.api.pty.getMainBufferSnapshot as unknown as ReturnType<
-        typeof vi.fn
-      >
-      getMainBufferSnapshot.mockResolvedValue({
-        data: 'snapshot-before-visible\r\n',
-        cols: 100,
-        rows: 30
-      })
-
-      const isVisibleRef = { current: false }
-      const pane = createPane(1)
-      const manager = createManager(1)
-      const binding = connectPanePty(
-        pane as never,
-        manager as never,
-        createDeps({
-          isVisibleRef,
-          startup: { command: 'codex' }
-        }) as never
-      )
-      try {
-        await flushAsyncTicks(6)
-
-        capturedDataCallback.current?.('\x1b[')
-        isVisibleRef.current = true
-        capturedDataCallback.current?.('6n')
-        await flushAsyncTicks(20)
-
-        expect(pane.terminal.write).toHaveBeenCalledWith('\x1b[6n', expect.any(Function))
-        expect(pane.terminal.write).not.toHaveBeenCalledWith('6n', expect.any(Function))
-      } finally {
-        binding.dispose()
-      }
-    }
-  )
-
-  it('drops pending hidden Codex query prefixes when the PTY changes', async () => {
-    const { connectPanePty } = await import('./pty-connection')
-    const transport = createMockTransport('pty-id')
-    const capturedDataCallback: { current: ((data: string) => void) | null } = { current: null }
-    transport.connect.mockImplementation(async ({ callbacks }: { callbacks: ConnectCallbacks }) => {
-      capturedDataCallback.current = callbacks.onData ?? null
-      return 'pty-id'
-    })
-    transportFactoryQueue.push(transport)
-
-    const isVisibleRef = { current: false }
-    const pane = createPane(1)
-    const manager = createManager(1)
-    const binding = connectPanePty(
-      pane as never,
-      manager as never,
-      createDeps({
-        isVisibleRef,
-        startup: { command: 'codex' }
-      }) as never
-    )
-    try {
-      await flushAsyncTicks(6)
-
-      capturedDataCallback.current?.('\x1b')
-      ;(transport.attach as unknown as (opts: { existingPtyId: string }) => void)({
-        existingPtyId: 'pty-new'
-      })
-      isVisibleRef.current = true
-      capturedDataCallback.current?.('[c')
-
-      expect(pane.terminal.write).not.toHaveBeenCalledWith('\x1b', expect.any(Function))
-      expect(pane.terminal.write).toHaveBeenCalledWith('[c', expect.any(Function))
-    } finally {
-      binding.dispose()
-    }
-  })
-
-  it('does not live-render split hidden Codex non-query CSI output', async () => {
-    const { connectPanePty } = await import('./pty-connection')
-    const transport = createMockTransport('pty-id')
-    const capturedDataCallback: { current: ((data: string) => void) | null } = { current: null }
-    transport.connect.mockImplementation(async ({ callbacks }: { callbacks: ConnectCallbacks }) => {
-      capturedDataCallback.current = callbacks.onData ?? null
-      return 'pty-id'
-    })
-    transportFactoryQueue.push(transport)
-
-    const pane = createPane(1)
-    const manager = createManager(1)
-    const binding = connectPanePty(
-      pane as never,
-      manager as never,
-      createDeps({
-        isVisibleRef: { current: false },
-        startup: { command: 'codex' }
-      }) as never
-    )
-    await flushAsyncTicks(6)
-
-    capturedDataCallback.current?.('\x1b[?202')
-    capturedDataCallback.current?.('6h')
-    capturedDataCallback.current?.('\x1b[?203')
-    capturedDataCallback.current?.('1h')
-
-    expect(pane.terminal.write).not.toHaveBeenCalledWith('\x1b[?202', expect.any(Function))
-    expect(pane.terminal.write).not.toHaveBeenCalledWith('6h', expect.any(Function))
-    expect(pane.terminal.write).not.toHaveBeenCalledWith('\x1b[?203', expect.any(Function))
-    expect(pane.terminal.write).not.toHaveBeenCalledWith('1h', expect.any(Function))
-
-    binding.dispose()
-  })
-
-  itLegacyHiddenSkipGrammar(
-    'keeps split hidden Codex OSC color queries on the live xterm path',
-    async () => {
-      const { connectPanePty } = await import('./pty-connection')
-      const transport = createMockTransport('pty-id')
-      const capturedDataCallback: { current: ((data: string) => void) | null } = { current: null }
-      transport.connect.mockImplementation(
-        async ({ callbacks }: { callbacks: ConnectCallbacks }) => {
-          capturedDataCallback.current = callbacks.onData ?? null
-          return 'pty-id'
-        }
-      )
-      transportFactoryQueue.push(transport)
-
-      const pane = createPane(1)
-      const manager = createManager(1)
-      const binding = connectPanePty(
-        pane as never,
-        manager as never,
-        createDeps({
-          isVisibleRef: { current: false },
-          startup: { command: 'codex' }
-        }) as never
-      )
-      await flushAsyncTicks(6)
-
-      capturedDataCallback.current?.('\x1b]11;?')
-      capturedDataCallback.current?.(`\x1b\\\x1b[?2026h${'codex redraw '.repeat(8_000)}`)
-
-      expect(pane.terminal.write).toHaveBeenCalledWith('\x1b]11;?\x1b\\', expect.any(Function))
-      expect(pane.terminal.write).not.toHaveBeenCalledWith(
-        `\x1b\\\x1b[?2026h${'codex redraw '.repeat(8_000)}`,
-        expect.any(Function)
-      )
-
-      binding.dispose()
-    }
-  )
-
-  itLegacyHiddenSkipGrammar(
-    'keeps hidden Codex OSC color queries split before the prefix on the live xterm path',
-    async () => {
-      const { connectPanePty } = await import('./pty-connection')
-      const transport = createMockTransport('pty-id')
-      const capturedDataCallback: { current: ((data: string) => void) | null } = { current: null }
-      transport.connect.mockImplementation(
-        async ({ callbacks }: { callbacks: ConnectCallbacks }) => {
-          capturedDataCallback.current = callbacks.onData ?? null
-          return 'pty-id'
-        }
-      )
-      transportFactoryQueue.push(transport)
-
-      const pane = createPane(1)
-      const manager = createManager(1)
-      const binding = connectPanePty(
-        pane as never,
-        manager as never,
-        createDeps({
-          isVisibleRef: { current: false },
-          startup: { command: 'codex' }
-        }) as never
-      )
-      await flushAsyncTicks(6)
-
-      capturedDataCallback.current?.('\x1b]')
-      capturedDataCallback.current?.(`11;?\x1b\\\x1b[?2026h${'codex redraw '.repeat(8_000)}`)
-
-      expect(pane.terminal.write).toHaveBeenCalledWith('\x1b]11;?\x1b\\', expect.any(Function))
-      expect(pane.terminal.write).not.toHaveBeenCalledWith(
-        `11;?\x1b\\\x1b[?2026h${'codex redraw '.repeat(8_000)}`,
-        expect.any(Function)
-      )
-
-      binding.dispose()
-    }
-  )
-
-  it('keeps later hidden Codex stateless terminal queries on the live xterm path', async () => {
-    const { connectPanePty } = await import('./pty-connection')
-    const transport = createMockTransport('pty-id')
-    const capturedDataCallback: { current: ((data: string) => void) | null } = { current: null }
-    transport.connect.mockImplementation(async ({ callbacks }: { callbacks: ConnectCallbacks }) => {
-      capturedDataCallback.current = callbacks.onData ?? null
-      return 'pty-id'
-    })
-    transportFactoryQueue.push(transport)
-
-    const pane = createPane(1)
-    const manager = createManager(1)
-    const binding = connectPanePty(
-      pane as never,
-      manager as never,
-      createDeps({
-        isVisibleRef: { current: false },
-        startup: { command: 'codex' }
-      }) as never
-    )
-    await flushAsyncTicks(6)
-
-    vi.useFakeTimers()
-    try {
-      vi.advanceTimersByTime(30_000)
-      capturedDataCallback.current?.('\x1b[5n')
-      vi.advanceTimersByTime(50)
-
-      expect(pane.terminal.write).toHaveBeenCalledWith('\x1b[5n', expect.any(Function))
-    } finally {
-      vi.useRealTimers()
-    }
-
-    binding.dispose()
-  })
-
-  it('keeps clean hidden Codex stateful cursor-position queries on the live xterm path', async () => {
-    const { connectPanePty } = await import('./pty-connection')
-    const transport = createMockTransport('pty-id')
-    const capturedDataCallback: { current: ((data: string) => void) | null } = { current: null }
-    transport.connect.mockImplementation(async ({ callbacks }: { callbacks: ConnectCallbacks }) => {
-      capturedDataCallback.current = callbacks.onData ?? null
-      return 'pty-id'
-    })
-    transportFactoryQueue.push(transport)
-
-    const pane = createPane(1)
-    const manager = createManager(1)
-    const binding = connectPanePty(
-      pane as never,
-      manager as never,
-      createDeps({
-        isVisibleRef: { current: false },
-        startup: { command: 'codex' }
-      }) as never
-    )
-    await flushAsyncTicks(6)
-
-    capturedDataCallback.current?.('\x1b[10;20H\x1b[6n')
-
-    expect(window.api.pty.getMainBufferSnapshot).not.toHaveBeenCalled()
-    expect(pane.terminal.write).toHaveBeenCalledWith('\x1b[10;20H\x1b[6n', expect.any(Function))
-
-    binding.dispose()
-  })
-
-  it('does not answer dirty hidden Codex stateful queries from stale xterm state', async () => {
-    const { connectPanePty } = await import('./pty-connection')
-    const transport = createMockTransport('pty-id')
-    const capturedDataCallback: { current: ((data: string) => void) | null } = { current: null }
-    transport.connect.mockImplementation(async ({ callbacks }: { callbacks: ConnectCallbacks }) => {
-      capturedDataCallback.current = callbacks.onData ?? null
-      return 'pty-id'
-    })
-    transportFactoryQueue.push(transport)
-
-    const pane = createPane(1)
-    const manager = createManager(1)
-    const binding = connectPanePty(
-      pane as never,
-      manager as never,
-      createDeps({
-        isVisibleRef: { current: false },
-        startup: { command: 'codex' }
-      }) as never
-    )
-    await flushAsyncTicks(6)
-
-    capturedDataCallback.current?.(`\x1b[2J\x1b[H${'codex redraw '.repeat(8_000)}`)
-    capturedDataCallback.current?.('\x1b[6n')
-
-    expect(window.api.pty.getMainBufferSnapshot).not.toHaveBeenCalled()
-    expect(pane.terminal.write).not.toHaveBeenCalledWith('\x1b[6n', expect.any(Function))
-
-    binding.dispose()
-  })
-
-  itLegacyHiddenSkipGrammar(
-    'writes ordinary hidden output live instead of proactively restoring a snapshot',
-    async () => {
-      const { connectPanePty } = await import('./pty-connection')
-      const transport = createMockTransport('pty-id')
-      const capturedDataCallback: {
-        current: ((data: string, meta?: { seq?: number; rawLength?: number }) => void) | null
-      } = { current: null }
-      transport.connect.mockImplementation(
-        async ({ callbacks }: { callbacks: ConnectCallbacks }) => {
-          capturedDataCallback.current = callbacks.onData ?? null
-          return 'pty-id'
-        }
-      )
-      transportFactoryQueue.push(transport)
-      const getMainBufferSnapshot = window.api.pty.getMainBufferSnapshot as unknown as ReturnType<
-        typeof vi.fn
-      >
-      const hidden = 'small-hidden-output\r\n'
-      const live = 'visible-after-hidden\r\n'
-      getMainBufferSnapshot.mockResolvedValue({
-        data: `snapshot-with-${hidden}`,
-        cols: 100,
-        rows: 30,
-        seq: hidden.length + live.length
-      })
-
-      const pane = createPane(1)
-      const manager = createManager(1)
-      const deps = createDeps({
-        isVisibleRef: { current: false }
-      })
-      const disposable = connectPanePty(pane as never, manager as never, deps as never)
-      await flushAsyncTicks(6)
-
-      capturedDataCallback.current?.(hidden, { seq: hidden.length, rawLength: hidden.length })
-      expect(pane.terminal.write).not.toHaveBeenCalledWith(hidden, expect.any(Function))
-
-      ;(deps.isVisibleRef as { current: boolean }).current = true
-      capturedDataCallback.current?.(live, {
-        seq: hidden.length + live.length,
-        rawLength: live.length
-      })
-      await flushAsyncTicks(20)
-
-      expect(getMainBufferSnapshot).not.toHaveBeenCalled()
-      expect(pane.terminal.write).toHaveBeenCalledWith(hidden)
-      expect(pane.terminal.write).toHaveBeenCalledWith(live, expect.any(Function))
-      disposable.dispose()
-    }
-  )
-
-  it('restores hidden Latin text from the main snapshot when the pane returns', async () => {
-    const { connectPanePty } = await import('./pty-connection')
-    const transport = createMockTransport('pty-id')
+    const transport = createMockTransport('remote:env-1@@terminal-1')
     const capturedDataCallback: {
       current: ((data: string, meta?: { seq?: number; rawLength?: number }) => void) | null
     } = { current: null }
+    // Why: with the skip grammar gone, the model restore for remote-runtime
+    // PTYs is latched by background-queue overflow, not per-chunk scanning.
+    const hidden = 'x'.repeat(2 * 1024 * 1024 + 1)
+    const live = 'visible remote output\r\n'
+    transport.serializeBuffer = vi.fn().mockResolvedValue({
+      data: 'remote snapshot with hidden remote output\r\n',
+      cols: 120,
+      rows: 40,
+      seq: hidden.length + live.length,
+      source: 'headless'
+    })
     transport.connect.mockImplementation(async ({ callbacks }: { callbacks: ConnectCallbacks }) => {
       capturedDataCallback.current = callbacks.onData ?? null
-      return 'pty-id'
+      return 'remote:env-1@@terminal-1'
     })
     transportFactoryQueue.push(transport)
     const getMainBufferSnapshot = window.api.pty.getMainBufferSnapshot as unknown as ReturnType<
       typeof vi.fn
     >
-    const hidden = 'café déjà vu São Tomé Żubrówka\r\n'
-    const live = 'visible-after-hidden\r\n'
-    getMainBufferSnapshot.mockResolvedValue({
-      data: `snapshot-with-${hidden}`,
-      cols: 100,
-      rows: 30,
-      seq: hidden.length + live.length
-    })
 
     const pane = createPane(1)
     const manager = createManager(1)
-    const deps = createDeps({
-      isVisibleRef: { current: false }
-    })
+    const deps = createDeps({ isVisibleRef: { current: false } })
     const disposable = connectPanePty(pane as never, manager as never, deps as never)
     await flushAsyncTicks(6)
 
@@ -5440,169 +4188,81 @@ describe('connectPanePty', () => {
     })
     await flushAsyncTicks(20)
 
-    expect(getMainBufferSnapshot).toHaveBeenCalledWith('pty-id', { scrollbackRows: 5000 })
+    expect(getMainBufferSnapshot).not.toHaveBeenCalled()
+    expect(transport.serializeBuffer).toHaveBeenCalledWith({ scrollbackRows: 5000 })
     expect(pane.terminal.write).not.toHaveBeenCalledWith(hidden)
-    expect(pane.terminal.write).not.toHaveBeenCalledWith(live, expect.any(Function))
     expect(pane.terminal.write).toHaveBeenCalledWith(
-      expect.stringContaining(`snapshot-with-${hidden}`),
+      expect.stringContaining('remote snapshot with hidden remote output'),
       expect.any(Function)
     )
     disposable.dispose()
   })
 
-  it('skips hidden title OSC renderer writes while keeping pane title handling wired', async () => {
-    const { connectPanePty } = await import('./pty-connection')
-    const transport = createMockTransport('pty-id')
-    const capturedDataCallback: {
-      current: ((data: string, meta?: { seq?: number; rawLength?: number }) => void) | null
-    } = { current: null }
-    transport.connect.mockImplementation(async ({ callbacks }: { callbacks: ConnectCallbacks }) => {
-      capturedDataCallback.current = callbacks.onData ?? null
-      return 'pty-id'
-    })
-    transportFactoryQueue.push(transport)
-
-    const pane = createPane(1)
-    const manager = createManager(1)
-    const deps = createDeps({
-      isVisibleRef: { current: false }
-    })
-    const disposable = connectPanePty(pane as never, manager as never, deps as never)
-    await flushAsyncTicks(6)
-
-    const hiddenTitle = '\x1b]0;hidden title\x07'
-    capturedDataCallback.current?.(hiddenTitle, {
-      seq: hiddenTitle.length,
-      rawLength: hiddenTitle.length
-    })
-
-    expect(pane.terminal.write).not.toHaveBeenCalledWith(hiddenTitle, expect.any(Function))
-    const titleHandler = createdTransportOptions[0]?.onTitleChange as
-      | ((title: string, rawTitle: string) => void)
-      | undefined
-    if (!titleHandler) {
-      throw new Error('Expected onTitleChange to be registered')
-    }
-    titleHandler('hidden title', 'hidden title')
-    expect(deps.setRuntimePaneTitle).toHaveBeenCalledWith('tab-1', pane.id, 'hidden title')
-    disposable.dispose()
-  })
-
-  itLegacyHiddenSkipGrammar(
-    'writes ordinary hidden remote runtime output live instead of restoring a snapshot',
-    async () => {
+  it('defers inactive split-pane plain hidden output restore until the pane returns', async () => {
+    const { resetHiddenOutputRestoreSchedulerForTests } =
+      await import('./hidden-output-restore-scheduler')
+    let disposable: { dispose: () => void } | null = null
+    try {
       const { connectPanePty } = await import('./pty-connection')
-      const transport = createMockTransport('remote:env-1@@terminal-1')
+      const transport = createMockTransport('pty-id')
       const capturedDataCallback: {
         current: ((data: string, meta?: { seq?: number; rawLength?: number }) => void) | null
       } = { current: null }
-      transport.serializeBuffer = vi.fn().mockResolvedValue({
-        data: 'remote snapshot\r\n',
-        cols: 120,
-        rows: 40,
-        seq: 40,
-        source: 'headless'
-      })
       transport.connect.mockImplementation(
         async ({ callbacks }: { callbacks: ConnectCallbacks }) => {
           capturedDataCallback.current = callbacks.onData ?? null
-          return 'remote:env-1@@terminal-1'
+          return 'pty-id'
         }
       )
       transportFactoryQueue.push(transport)
       const getMainBufferSnapshot = window.api.pty.getMainBufferSnapshot as unknown as ReturnType<
         typeof vi.fn
       >
+      getMainBufferSnapshot.mockResolvedValue({
+        data: 'inactive snapshot\r\n',
+        cols: 100,
+        rows: 30,
+        seq: 64
+      })
 
       const pane = createPane(1)
-      const manager = createManager(1)
+      const manager = createManager(2)
+      manager.getActivePane.mockReturnValue({ id: 2 })
       const deps = createDeps({ isVisibleRef: { current: false } })
-      const disposable = connectPanePty(pane as never, manager as never, deps as never)
+      disposable = connectPanePty(pane as never, manager as never, deps as never)
       await flushAsyncTicks(6)
 
-      const hidden = 'hidden remote output\r\n'
-      const live = 'visible remote output\r\n'
+      // Why: overflowing the background queue is what latches the model
+      // restore now — the per-chunk skip grammar is gone.
+      const hidden = 'x'.repeat(2 * 1024 * 1024 + 1)
+      const live = 'visible inactive output\r\n'
+      expect(capturedDataCallback.current).not.toBeNull()
       capturedDataCallback.current?.(hidden, { seq: hidden.length, rawLength: hidden.length })
-      expect(pane.terminal.write).not.toHaveBeenCalledWith(hidden, expect.any(Function))
-
       ;(deps.isVisibleRef as { current: boolean }).current = true
       capturedDataCallback.current?.(live, {
-        seq: 40 + live.length,
+        seq: hidden.length + live.length,
         rawLength: live.length
       })
-      await flushAsyncTicks(20)
+      await flushAsyncTicks(4)
 
       expect(getMainBufferSnapshot).not.toHaveBeenCalled()
-      expect(transport.serializeBuffer).not.toHaveBeenCalled()
-      expect(pane.terminal.write).toHaveBeenCalledWith(hidden)
-      expect(pane.terminal.write).toHaveBeenCalledWith(live, expect.any(Function))
-      disposable.dispose()
+
+      // Why: inactive split restore is frame-spaced, so this waits past one
+      // scheduler tick without depending on fake timers for xterm callbacks.
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      await flushAsyncTicks(20)
+
+      expect(getMainBufferSnapshot).toHaveBeenCalledWith('pty-id', { scrollbackRows: 5000 })
+      expect(pane.terminal.write).not.toHaveBeenCalledWith(hidden)
+      expect(pane.terminal.write).toHaveBeenCalledWith(
+        expect.stringContaining('inactive snapshot'),
+        expect.any(Function)
+      )
+    } finally {
+      disposable?.dispose()
+      resetHiddenOutputRestoreSchedulerForTests()
     }
-  )
-
-  itLegacyHiddenSkipGrammar(
-    'keeps inactive split-pane hidden output live instead of deferring snapshot restore',
-    async () => {
-      const { resetHiddenOutputRestoreSchedulerForTests } =
-        await import('./hidden-output-restore-scheduler')
-      let disposable: { dispose: () => void } | null = null
-      try {
-        const { connectPanePty } = await import('./pty-connection')
-        const transport = createMockTransport('pty-id')
-        const capturedDataCallback: {
-          current: ((data: string, meta?: { seq?: number; rawLength?: number }) => void) | null
-        } = { current: null }
-        transport.connect.mockImplementation(
-          async ({ callbacks }: { callbacks: ConnectCallbacks }) => {
-            capturedDataCallback.current = callbacks.onData ?? null
-            return 'pty-id'
-          }
-        )
-        transportFactoryQueue.push(transport)
-        const getMainBufferSnapshot = window.api.pty.getMainBufferSnapshot as unknown as ReturnType<
-          typeof vi.fn
-        >
-        getMainBufferSnapshot.mockResolvedValue({
-          data: 'inactive snapshot\r\n',
-          cols: 100,
-          rows: 30,
-          seq: 64
-        })
-
-        const pane = createPane(1)
-        const manager = createManager(2)
-        manager.getActivePane.mockReturnValue({ id: 2 })
-        const deps = createDeps({ isVisibleRef: { current: false } })
-        disposable = connectPanePty(pane as never, manager as never, deps as never)
-        await flushAsyncTicks(6)
-
-        const hidden = 'hidden inactive output\r\n'
-        const live = 'visible inactive output\r\n'
-        expect(capturedDataCallback.current).not.toBeNull()
-        capturedDataCallback.current?.(hidden, { seq: hidden.length, rawLength: hidden.length })
-        ;(deps.isVisibleRef as { current: boolean }).current = true
-        capturedDataCallback.current?.(live, {
-          seq: hidden.length + live.length,
-          rawLength: live.length
-        })
-        await flushAsyncTicks(4)
-
-        expect(getMainBufferSnapshot).not.toHaveBeenCalled()
-
-        // Why: inactive split restore is frame-spaced, so this waits past one
-        // scheduler tick without depending on fake timers for xterm callbacks.
-        await new Promise((resolve) => setTimeout(resolve, 30))
-        await flushAsyncTicks(20)
-
-        expect(getMainBufferSnapshot).not.toHaveBeenCalled()
-        expect(pane.terminal.write).toHaveBeenCalledWith(hidden)
-        expect(pane.terminal.write).toHaveBeenCalledWith(live, expect.any(Function))
-      } finally {
-        disposable?.dispose()
-        resetHiddenOutputRestoreSchedulerForTests()
-      }
-    }
-  )
+  })
 
   it('drops a deferred inactive hidden restore when the pane is hidden again', async () => {
     const { resetHiddenOutputRestoreSchedulerForTests } =
@@ -5638,7 +4298,8 @@ describe('connectPanePty', () => {
       disposable = connectPanePty(pane as never, manager as never, deps as never)
       await flushAsyncTicks(6)
 
-      const hidden = 'hidden inactive output\r\n'
+      // Why: overflow latches the model restore (no skip grammar remains).
+      const hidden = 'x'.repeat(2 * 1024 * 1024 + 1)
       const live = 'visible inactive output\r\n'
       expect(capturedDataCallback.current).not.toBeNull()
       capturedDataCallback.current?.(hidden, { seq: hidden.length, rawLength: hidden.length })
@@ -5662,65 +4323,67 @@ describe('connectPanePty', () => {
     }
   })
 
-  itLegacyHiddenSkipGrammar(
-    'does not retry remote snapshots for ordinary hidden runtime output',
-    async () => {
-      const { connectPanePty } = await import('./pty-connection')
-      const transport = createMockTransport('remote:env-1@@terminal-1')
-      const capturedDataCallback: {
-        current: ((data: string, meta?: { seq?: number; rawLength?: number }) => void) | null
-      } = { current: null }
-      transport.serializeBuffer = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce({
-        data: 'remote recovered snapshot\r\n',
-        cols: 120,
-        rows: 40,
-        seq: 80,
-        source: 'headless'
-      })
-      transport.connect.mockImplementation(
-        async ({ callbacks }: { callbacks: ConnectCallbacks }) => {
-          capturedDataCallback.current = callbacks.onData ?? null
-          return 'remote:env-1@@terminal-1'
-        }
-      )
-      transportFactoryQueue.push(transport)
+  it('retries null remote snapshots for overflowed hidden runtime output', async () => {
+    const { connectPanePty } = await import('./pty-connection')
+    const transport = createMockTransport('remote:env-1@@terminal-1')
+    const capturedDataCallback: {
+      current: ((data: string, meta?: { seq?: number; rawLength?: number }) => void) | null
+    } = { current: null }
+    transport.serializeBuffer = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce({
+      data: 'remote recovered snapshot\r\n',
+      cols: 120,
+      rows: 40,
+      seq: 80,
+      source: 'headless'
+    })
+    transport.connect.mockImplementation(async ({ callbacks }: { callbacks: ConnectCallbacks }) => {
+      capturedDataCallback.current = callbacks.onData ?? null
+      return 'remote:env-1@@terminal-1'
+    })
+    transportFactoryQueue.push(transport)
 
-      const pane = createPane(1)
-      const manager = createManager(1)
-      const deps = createDeps({ isVisibleRef: { current: false } })
-      const disposable = connectPanePty(pane as never, manager as never, deps as never)
-      await flushAsyncTicks(6)
+    const pane = createPane(1)
+    const manager = createManager(1)
+    const deps = createDeps({ isVisibleRef: { current: false } })
+    const disposable = connectPanePty(pane as never, manager as never, deps as never)
+    await flushAsyncTicks(6)
 
-      const hidden = 'hidden remote output\r\n'
-      const firstLive = 'first visible output\r\n'
-      capturedDataCallback.current?.(hidden, { seq: hidden.length, rawLength: hidden.length })
+    // Why: overflow latches the model restore (no skip grammar remains).
+    const hidden = 'x'.repeat(2 * 1024 * 1024 + 1)
+    const firstLive = 'first visible output\r\n'
+    capturedDataCallback.current?.(hidden, { seq: hidden.length, rawLength: hidden.length })
 
-      ;(deps.isVisibleRef as { current: boolean }).current = true
-      capturedDataCallback.current?.(firstLive, {
-        seq: hidden.length + firstLive.length,
-        rawLength: firstLive.length
-      })
-      await flushAsyncTicks(20)
+    ;(deps.isVisibleRef as { current: boolean }).current = true
+    capturedDataCallback.current?.(firstLive, {
+      seq: hidden.length + firstLive.length,
+      rawLength: firstLive.length
+    })
+    await flushAsyncTicks(20)
 
-      expect(transport.serializeBuffer).not.toHaveBeenCalled()
-      expect(pane.terminal.write).not.toHaveBeenCalledWith(
-        expect.stringContaining('Orca skipped hidden terminal output'),
-        expect.any(Function)
-      )
-      expect(pane.terminal.write).not.toHaveBeenCalledWith(
-        'remote recovered snapshot\r\n',
-        expect.any(Function)
-      )
+    expect(transport.serializeBuffer).toHaveBeenCalledTimes(1)
+    expect(pane.terminal.write).not.toHaveBeenCalledWith(
+      expect.stringContaining('Orca skipped hidden terminal output'),
+      expect.any(Function)
+    )
+    expect(pane.terminal.write).not.toHaveBeenCalledWith(
+      'remote recovered snapshot\r\n',
+      expect.any(Function)
+    )
 
-      await new Promise((resolve) => setTimeout(resolve, 80))
-      await flushAsyncTicks(20)
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    await flushAsyncTicks(20)
 
-      expect(transport.serializeBuffer).not.toHaveBeenCalled()
-      expect(pane.terminal.write).toHaveBeenCalledWith(firstLive, expect.any(Function))
-      disposable.dispose()
-    }
-  )
+    expect(transport.serializeBuffer).toHaveBeenCalledTimes(2)
+    expect(pane.terminal.write).toHaveBeenCalledWith(
+      expect.stringContaining('remote recovered snapshot'),
+      expect.any(Function)
+    )
+    disposable.dispose()
+  })
 
+  // Why: pins the entire switch-off hidden fallback chain — hidden bytes ride
+  // the background queue, the 2MB lossy cap drops the backlog and latches the
+  // restore, and reveal repaints from the model snapshot.
   it('restores hidden backlog overflow from the main terminal snapshot on foreground output', async () => {
     const { connectPanePty } = await import('./pty-connection')
     const transport = createMockTransport('pty-id')

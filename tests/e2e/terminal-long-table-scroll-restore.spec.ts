@@ -41,17 +41,6 @@ type TerminalRenderDiagnostics = {
   }[]
 }
 
-type LongTableDebugWindow = Window & {
-  __terminalPtyOutputDebug?: {
-    reset: () => void
-    snapshot: () => {
-      hiddenRendererSkipCount: number
-      hiddenRendererSkippedChars: number
-      hiddenRendererMode2031ReplyCount: number
-    }
-  }
-}
-
 const EMOJI_TABLE_FIXTURE = readFileSync(
   path.join(__dirname, 'fixtures', 'terminal-emoji-table.md'),
   'utf8'
@@ -591,7 +580,6 @@ test.describe('Terminal long table scroll restore repro', () => {
       window.__store
         ?.getState()
         .markFeatureTipsSeen(['orca-cli', 'cmd-j-palette', 'voice-dictation'])
-      ;(window as LongTableDebugWindow).__terminalPtyOutputDebug?.reset()
     })
     const firstWorktreeId = await waitForActiveWorktree(orcaPage)
     const secondWorktreeId = (await getAllWorktreeIds(orcaPage)).find(
@@ -629,12 +617,6 @@ test.describe('Terminal long table scroll restore repro', () => {
       await scrollActiveTerminalLikeUser(orcaPage)
       await closeFeatureTips(orcaPage)
       const diagnostics = await readTerminalRenderDiagnostics(orcaPage)
-      const hiddenDebug = await orcaPage.evaluate(() =>
-        (window as LongTableDebugWindow).__terminalPtyOutputDebug?.snapshot()
-      )
-      if ((hiddenDebug?.hiddenRendererSkipCount ?? 0) > 0) {
-        expect(hiddenDebug?.hiddenRendererSkippedChars).toBeGreaterThan(1024)
-      }
       const restoredPane = diagnostics.allPaneStates.find((paneState) => paneState.hasMarker)
       expect(restoredPane).toBeDefined()
       expect(diagnostics.cursorHidden).toBe(false)
@@ -659,7 +641,6 @@ test.describe('Terminal long table scroll restore repro', () => {
       window.__store
         ?.getState()
         .markFeatureTipsSeen(['orca-cli', 'cmd-j-palette', 'voice-dictation'])
-      ;(window as LongTableDebugWindow).__terminalPtyOutputDebug?.reset()
     })
     const firstWorktreeId = await waitForActiveWorktree(orcaPage)
     const secondWorktreeId = (await getAllWorktreeIds(orcaPage)).find(
@@ -699,12 +680,6 @@ test.describe('Terminal long table scroll restore repro', () => {
       await scrollActiveTerminalLikeUser(orcaPage)
       await closeFeatureTips(orcaPage)
       const diagnostics = await readTerminalRenderDiagnostics(orcaPage)
-      const hiddenDebug = await orcaPage.evaluate(() =>
-        (window as LongTableDebugWindow).__terminalPtyOutputDebug?.snapshot()
-      )
-      if ((hiddenDebug?.hiddenRendererSkipCount ?? 0) > 0) {
-        expect(hiddenDebug?.hiddenRendererSkippedChars).toBeGreaterThan(1024)
-      }
       // Why: renderer cell metrics can land one column wider in headless runs;
       // the content and screenshot assertions below cover the actual regression.
       expect(diagnostics.cols).toBeLessThanOrEqual(112)
@@ -738,7 +713,6 @@ test.describe('Terminal long table scroll restore repro', () => {
       window.__store
         ?.getState()
         .markFeatureTipsSeen(['orca-cli', 'cmd-j-palette', 'voice-dictation'])
-      ;(window as LongTableDebugWindow).__terminalPtyOutputDebug?.reset()
     })
     const firstWorktreeId = await waitForActiveWorktree(orcaPage)
     const secondWorktreeId = (await getAllWorktreeIds(orcaPage)).find(
@@ -805,12 +779,6 @@ test.describe('Terminal long table scroll restore repro', () => {
       const diagnostics = await readTerminalRenderDiagnostics(orcaPage)
       const overpaint = await readTerminalRightEdgeOverpaint(orcaPage)
       const wrapDiagnostics = await readTerminalBoxTableWrapDiagnostics(orcaPage)
-      const hiddenDebug = await orcaPage.evaluate(() =>
-        (window as LongTableDebugWindow).__terminalPtyOutputDebug?.snapshot()
-      )
-      if ((hiddenDebug?.hiddenRendererSkipCount ?? 0) > 0) {
-        expect(hiddenDebug?.hiddenRendererSkippedChars).toBeGreaterThan(1024)
-      }
       expect(diagnostics.cols).toBeLessThanOrEqual(NARROW_TERMINAL_MAX_COLS)
       expect(wrapDiagnostics.cols).toBeGreaterThanOrEqual(generatedTableWidth)
       expect(diagnostics.cursorHidden).toBe(false)
