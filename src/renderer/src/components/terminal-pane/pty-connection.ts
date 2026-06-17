@@ -446,6 +446,39 @@ function containsStatefulRendererQuery(data: string): boolean {
   return false
 }
 
+function isWidthStableLatinCodePoint(codePoint: number): boolean {
+  if (codePoint >= 0x00a0 && codePoint <= 0x024f) {
+    return true
+  }
+  // Why: hidden restore can replay ordinary single-cell Latin text; wide,
+  // combining, and table glyph classes stay on the live renderer path.
+  return codePoint >= 0x1e00 && codePoint <= 0x1eff
+}
+
+function containsOnlyWidthStableLatinText(data: string): boolean {
+  let hasLatinCodePoint = false
+  for (let index = 0; index < data.length; ) {
+    const codePoint = data.codePointAt(index)
+    if (typeof codePoint !== 'number') {
+      return false
+    }
+    if (codePoint === 0x09 || codePoint === 0x0a || codePoint === 0x0d) {
+      index += 1
+      continue
+    }
+    if (codePoint >= 0x20 && codePoint <= 0x7e) {
+      index += 1
+      continue
+    }
+    if (!isWidthStableLatinCodePoint(codePoint)) {
+      return false
+    }
+    hasLatinCodePoint = true
+    index += codePoint > 0xffff ? 2 : 1
+  }
+  return hasLatinCodePoint
+}
+
 function findCsiFinalByteIndex(data: string, offset: number): number {
   for (let index = offset; index < data.length; index++) {
     const code = data.charCodeAt(index)
@@ -791,6 +824,7 @@ export function connectPanePty(
   let pendingTerminalBellNotification = false
   let reattachIdleAgentCursorResetTimer: ReturnType<typeof setTimeout> | null = null
   let synchronizedForegroundOutputActive = false
+  let synchronizedHiddenOutputActive = false
   // Why: idle callbacks are registered before the deferred PTY output plumbing
   // exists. Start with the shared scheduler, then switch to the PTY writer
   // below so hidden-tab resets keep backlog-recovery callbacks and byte order.
@@ -1160,6 +1194,13 @@ export function connectPanePty(
   const onExit = (ptyId: string): void => {
     agentCompletionCoordinator.dispose()
     clearPanePtyFitBinding()
+    // Why: sleep and intentional pane-close/restart paths already record the
+    // desired lifecycle state before kill. Do not erase wake hints here.
+    if (deps.consumeSuppressedPtyExit(ptyId)) {
+      manager.setPaneGpuRendering(pane.id, true)
+      scheduleRuntimeGraphSync()
+      return
+    }
     deps.syncPanePtyLayoutBinding(pane.id, null)
     deps.clearRuntimePaneTitle(deps.tabId, pane.id)
     deps.clearTabPtyId(deps.tabId, ptyId)
@@ -1174,14 +1215,6 @@ export function connectPanePty(
     // we must republish when a pane loses its PTY instead of waiting for a
     // broader layout change that may never happen.
     scheduleRuntimeGraphSync()
-    // Why: intentional restarts suppress the PTY exit ahead of time so the
-    // pane stays mounted and can reconnect in place. Without consuming the
-    // suppression here, split-pane Codex restarts would still close the pane
-    // because this handler runs before the tab-level close logic sees the exit.
-    if (deps.consumeSuppressedPtyExit(ptyId)) {
-      manager.setPaneGpuRendering(pane.id, true)
-      return
-    }
     manager.setPaneGpuRendering(pane.id, true)
     const panes = manager.getPanes()
     if (panes.length <= 1) {
@@ -2434,13 +2467,20 @@ export function connectPanePty(
       }
     }
 
-    function shouldSkipHiddenRendererOutput(foreground: boolean, data: string): boolean {
+    function shouldSkipHiddenRendererOutput(
+      foreground: boolean,
+      data: string,
+      synchronizedOutputActive: boolean
+    ): boolean {
       if (
         foreground ||
-        !shouldSnapshotHiddenCodexOutput ||
+        synchronizedOutputActive ||
         !canUseHiddenOutputSnapshot(transport.getPtyId())
       ) {
         return false
+      }
+      if (!shouldSnapshotHiddenCodexOutput) {
+        return containsOnlyWidthStableLatinText(data)
       }
       // Why: CPR/DECRQM replies depend on ordered terminal state. Keep the rare
       // clean stateful-query chunk live; after skipped bytes, avoid stale replies.
@@ -2985,8 +3025,21 @@ export function connectPanePty(
       }
       const restoreAppliesToCurrentPty =
         hiddenOutputRestorePtyId !== null && transport.getPtyId() === hiddenOutputRestorePtyId
-      if (shouldSkipHiddenRendererOutput(foreground, data)) {
+      const synchronizedOutputStarted = data.startsWith('\x1b[?2026h')
+      const synchronizedHiddenOutput =
+        !foreground &&
+        (synchronizedHiddenOutputActive ||
+          synchronizedOutputStarted ||
+          (synchronizedHiddenOutputActive && containsSynchronizedOutputEnd(data)))
+      const shouldSkipHiddenOutput = shouldSkipHiddenRendererOutput(
+        foreground,
+        data,
+        synchronizedHiddenOutput
+      )
+      if (shouldSkipHiddenOutput) {
         skipHiddenRendererOutput(data)
+      } else if (synchronizedHiddenOutput) {
+        writePtyOutputToXterm(data, foreground)
       } else if (
         (hiddenOutputRestoreNeeded || hiddenOutputRestoreInFlight) &&
         restoreAppliesToCurrentPty
@@ -3008,6 +3061,12 @@ export function connectPanePty(
           })
         }
         writePtyOutputToXterm(rendererData, foreground)
+      }
+      if (!foreground) {
+        synchronizedHiddenOutputActive = shouldSynchronizedOutputRemainActive(
+          data,
+          synchronizedHiddenOutputActive
+        )
       }
 
       schedulePendingStartupCommandDelivery()

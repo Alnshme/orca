@@ -14,6 +14,18 @@ describe('shouldSkipHiddenRendererOutput', () => {
     ).toBe(true)
   })
 
+  it('skips hidden width-stable Latin output when a snapshot restore is available', () => {
+    expect(
+      shouldSkipHiddenRendererOutput({
+        foreground: false,
+        canRestoreHiddenOutput: true,
+        startupRendererQueryWindowActive: false,
+        synchronizedOutputActive: false,
+        data: 'café déjà vu São Tomé Żubrówka Ḃḃ\r\n'
+      })
+    ).toBe(true)
+  })
+
   it('keeps visible or non-restorable output on the live renderer path', () => {
     expect(
       shouldSkipHiddenRendererOutput({
@@ -61,7 +73,7 @@ describe('shouldSkipHiddenRendererOutput', () => {
     ).toBe(true)
   })
 
-  it('skips safe hidden synchronized redraw chunks when a snapshot restore is available', () => {
+  it('keeps hidden synchronized redraw chunks live', () => {
     expect(
       shouldSkipHiddenRendererOutput({
         foreground: false,
@@ -70,7 +82,7 @@ describe('shouldSkipHiddenRendererOutput', () => {
         synchronizedOutputActive: true,
         data: '\x1b[?2026h\x1b[1;1H\x1b[2J\x1b[32mready\x1b[0m\x1b[?25l\x1b[?2026l\n'
       })
-    ).toBe(true)
+    ).toBe(false)
   })
 
   it('keeps startup query windows live', () => {
@@ -131,7 +143,7 @@ describe('shouldSkipHiddenRendererOutput', () => {
     }
   })
 
-  it('keeps rewrite and unicode chunks live', () => {
+  it('keeps rewrite and wide or combining unicode chunks live', () => {
     expect(
       shouldSkipHiddenRendererOutput({
         foreground: false,
@@ -141,14 +153,16 @@ describe('shouldSkipHiddenRendererOutput', () => {
         data: 'progress 10%\rprogress 20%'
       })
     ).toBe(false)
-    expect(
-      shouldSkipHiddenRendererOutput({
-        foreground: false,
-        canRestoreHiddenOutput: true,
-        startupRendererQueryWindowActive: false,
-        synchronizedOutputActive: false,
-        data: 'emoji 😀\r\n'
-      })
-    ).toBe(false)
+    for (const data of ['emoji 😀\r\n', '漢字 table\r\n', 'combining e\u0301\r\n']) {
+      expect(
+        shouldSkipHiddenRendererOutput({
+          foreground: false,
+          canRestoreHiddenOutput: true,
+          startupRendererQueryWindowActive: false,
+          synchronizedOutputActive: false,
+          data
+        })
+      ).toBe(false)
+    }
   })
 })
