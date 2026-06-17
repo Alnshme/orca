@@ -9,11 +9,21 @@ import {
   workspacePortScanKeyForTarget
 } from '@/lib/workspace-port-actions'
 import { installWindowVisibilityInterval, isWindowVisible } from '@/lib/window-visibility-interval'
+import {
+  createPortScanDebounceState,
+  reconcileTransientPortScanFailures
+} from '@/lib/workspace-port-scan-debounce'
 import type { WorkspacePortScanResult } from '../../../../shared/workspace-ports'
 import { buildExecutionHostRegistry } from '../../../../shared/execution-host-registry'
 
 const WORKSPACE_PORT_SCAN_INTERVAL_MS = 30_000
 const WORKSPACE_PORT_ADVERTISED_URL_SETTLE_MS = 1_000
+// Why: a single dropped scan (e.g. SSH/IPC latency) returns no ports for that
+// host, which would blink its worktree's live-port indicator off for one cycle.
+// Tolerate transient failures by reusing the host's last good scan until this
+// many consecutive failures accumulate; a reachable host reporting zero ports
+// has no unavailableReason, so a genuine port close still clears immediately.
+const WORKSPACE_PORT_SCAN_FAILURE_TOLERANCE = 2
 
 function makeUnavailableScan(reason: string): WorkspacePortScanResult {
   return {
@@ -33,6 +43,12 @@ export function WorkspacePortScanner({ enabled = true }: { enabled?: boolean }):
   const setWorkspacePortScanRefreshing = useAppStore((s) => s.setWorkspacePortScanRefreshing)
   const inFlightRef = useRef<Promise<void> | null>(null)
   const generationRef = useRef(0)
+  // Why: debounce transient per-host scan failures so the live-port indicator
+  // stays solid across a single dropped poll. Keyed by scan key (per host).
+  const portScanDebounceRef = useRef(createPortScanDebounceState())
+  // Why: the poll/event effects call the latest refresh through this ref so they
+  // don't have to depend on the callback identity (which changes on store churn).
+  const refreshRef = useRef<() => Promise<void>>(() => Promise.resolve())
 
   const runtimeTarget = useMemo(() => getActiveRuntimeTarget(settings), [settings])
   const scanKey = workspacePortScanKeyForTarget(runtimeTarget)
@@ -42,6 +58,17 @@ export function WorkspacePortScanner({ enabled = true }: { enabled?: boolean }):
         .map((host) => runtimeTargetForExecutionHostId(host.id))
         .filter((target): target is NonNullable<typeof target> => target !== null),
     [repos, settings]
+  )
+  // Why: `scanTargets`/`refresh` get a fresh identity whenever repos or settings
+  // are replaced (frequent in a busy workspace), but the host set rarely changes.
+  // Drive the reset/poll effect off this stable value-signature instead of the
+  // callback identity so incidental store churn cannot re-init the scan in a
+  // tight loop (which cleared the scan to null and flickered live-port icons).
+  const scanTargetsSignature = useMemo(
+    // Sort so a reordered-but-unchanged host set yields the same signature and
+    // does not re-init the scan (which would clear state and reintroduce flicker).
+    () => scanTargets.map(workspacePortScanKeyForTarget).sort().join('|'),
+    [scanTargets]
   )
 
   const refresh = useCallback(() => {
@@ -70,8 +97,15 @@ export function WorkspacePortScanner({ enabled = true }: { enabled?: boolean }):
     )
       .then((results) => {
         if (generation === generationRef.current) {
-          const scansByKey = Object.fromEntries(results.map(({ key, result }) => [key, result]))
-          for (const { key, result } of results) {
+          // Why: reuse a host's last good scan through brief failures so the
+          // worktree's live-port indicator doesn't flicker on a dropped poll.
+          const reconciled = reconcileTransientPortScanFailures(
+            results,
+            portScanDebounceRef.current,
+            WORKSPACE_PORT_SCAN_FAILURE_TOLERANCE
+          )
+          const scansByKey = Object.fromEntries(reconciled.map(({ key, result }) => [key, result]))
+          for (const { key, result } of reconciled) {
             setWorkspacePortScanForKey(key, result)
           }
           const activeScan = scansByKey[scanKey]
@@ -108,6 +142,10 @@ export function WorkspacePortScanner({ enabled = true }: { enabled?: boolean }):
   ])
 
   useEffect(() => {
+    refreshRef.current = refresh
+  }, [refresh])
+
+  useEffect(() => {
     if (!enabled) {
       return
     }
@@ -116,9 +154,11 @@ export function WorkspacePortScanner({ enabled = true }: { enabled?: boolean }):
 
     // Why: workspace port scans can cross runtime IPC or shell out remotely.
     // Keep the timer stopped while no UI can display the result; visibility
-    // changes run one immediate refresh on return.
+    // changes run one immediate refresh on return. Call the latest refresh via
+    // ref so this effect only re-inits on a real enable/host-set change, not on
+    // every incidental refresh identity change.
     const stopVisibleInterval = installWindowVisibilityInterval({
-      run: () => void refresh(),
+      run: () => void refreshRef.current(),
       intervalMs: WORKSPACE_PORT_SCAN_INTERVAL_MS
     })
 
@@ -127,7 +167,7 @@ export function WorkspacePortScanner({ enabled = true }: { enabled?: boolean }):
       inFlightRef.current = null
       stopVisibleInterval()
     }
-  }, [enabled, refresh, setWorkspacePortScan])
+  }, [enabled, scanKey, scanTargetsSignature, setWorkspacePortScan])
 
   useEffect(() => {
     if (!enabled) {
@@ -155,7 +195,7 @@ export function WorkspacePortScanner({ enabled = true }: { enabled?: boolean }):
       if (!isWindowVisible()) {
         return
       }
-      void refresh().finally(() => {
+      void refreshRef.current().finally(() => {
         if (disposed || sequence !== eventSequence || !isWindowVisible()) {
           return
         }
@@ -165,7 +205,7 @@ export function WorkspacePortScanner({ enabled = true }: { enabled?: boolean }):
           if (disposed || sequence !== eventSequence || !isWindowVisible()) {
             return
           }
-          void refresh()
+          void refreshRef.current()
         }, WORKSPACE_PORT_ADVERTISED_URL_SETTLE_MS)
       })
     })
@@ -175,7 +215,7 @@ export function WorkspacePortScanner({ enabled = true }: { enabled?: boolean }):
       clearRetryTimer()
       unsubscribe()
     }
-  }, [enabled, refresh, runtimeTarget])
+  }, [enabled, runtimeTarget.kind])
 
   return null
 }
