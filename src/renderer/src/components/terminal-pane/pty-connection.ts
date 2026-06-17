@@ -95,6 +95,7 @@ import {
   normalizeAgentProviderSession
 } from '../../../../shared/agent-session-resume'
 import { isWslUncPath } from '../../../../shared/wsl-paths'
+import { shouldSkipHiddenRendererOutput } from './hidden-renderer-skip-eligibility'
 
 const pendingSpawnByPaneKey = new Map<string, Promise<string | null>>()
 const SSH_SESSION_EXPIRED_ERROR = 'SSH_SESSION_EXPIRED'
@@ -430,55 +431,6 @@ function containsCsiRendererQuery(data: string): boolean {
   return false
 }
 
-function containsStatefulRendererQuery(data: string): boolean {
-  let offset = data.indexOf('\x1b[')
-  while (offset !== -1) {
-    const finalByteIndex = findCsiFinalByteIndex(data, offset + 2)
-    if (finalByteIndex === -1) {
-      return false
-    }
-    const sequence = data.slice(offset, finalByteIndex + 1)
-    if (isStatefulRendererReplyCsiQuery(sequence)) {
-      return true
-    }
-    offset = data.indexOf('\x1b[', finalByteIndex + 1)
-  }
-  return false
-}
-
-function isWidthStableLatinCodePoint(codePoint: number): boolean {
-  if (codePoint >= 0x00a0 && codePoint <= 0x024f) {
-    return true
-  }
-  // Why: hidden restore can replay ordinary single-cell Latin text; wide,
-  // combining, and table glyph classes stay on the live renderer path.
-  return codePoint >= 0x1e00 && codePoint <= 0x1eff
-}
-
-function containsOnlyWidthStableLatinText(data: string): boolean {
-  let hasLatinCodePoint = false
-  for (let index = 0; index < data.length; ) {
-    const codePoint = data.codePointAt(index)
-    if (typeof codePoint !== 'number') {
-      return false
-    }
-    if (codePoint === 0x09 || codePoint === 0x0a || codePoint === 0x0d) {
-      index += 1
-      continue
-    }
-    if (codePoint >= 0x20 && codePoint <= 0x7e) {
-      index += 1
-      continue
-    }
-    if (!isWidthStableLatinCodePoint(codePoint)) {
-      return false
-    }
-    hasLatinCodePoint = true
-    index += codePoint > 0xffff ? 2 : 1
-  }
-  return hasLatinCodePoint
-}
-
 function findCsiFinalByteIndex(data: string, offset: number): number {
   for (let index = offset; index < data.length; index++) {
     const code = data.charCodeAt(index)
@@ -619,6 +571,15 @@ function recordPtyConnectDiagnostic(message: string): void {
   if (diag.length > PTY_CONNECT_DIAG_LIMIT) {
     diag.splice(0, diag.length - PTY_CONNECT_DIAG_LIMIT)
   }
+}
+
+function shouldAllowPrototypeSynchronizedHiddenModelRestore(): boolean {
+  const target = globalThis as {
+    __ORCA_TEST_ALLOW_SYNCHRONIZED_HIDDEN_MODEL_RESTORE__?: boolean
+  }
+  return (
+    import.meta.env.DEV && target.__ORCA_TEST_ALLOW_SYNCHRONIZED_HIDDEN_MODEL_RESTORE__ === true
+  )
 }
 
 // Why: when multiple panes/tabs need the same deferred SSH connection,
@@ -2238,7 +2199,6 @@ export function connectPanePty(
     let hiddenMode2031ScanTail = ''
     const shouldSnapshotHiddenCodexOutput = shouldKeepHiddenStartupRendererQueriesLive(paneStartup)
     let hiddenStartupRendererQueryPending = ''
-    let hiddenRendererStateDirty = false
 
     function canUseMainBufferSnapshot(ptyId: string | null): ptyId is string {
       return Boolean(ptyId) && !isRemoteRuntimePtyId(ptyId)
@@ -2467,26 +2427,6 @@ export function connectPanePty(
       }
     }
 
-    function shouldSkipHiddenRendererOutput(
-      foreground: boolean,
-      data: string,
-      synchronizedOutputActive: boolean
-    ): boolean {
-      if (
-        foreground ||
-        synchronizedOutputActive ||
-        !canUseHiddenOutputSnapshot(transport.getPtyId())
-      ) {
-        return false
-      }
-      if (!shouldSnapshotHiddenCodexOutput) {
-        return containsOnlyWidthStableLatinText(data)
-      }
-      // Why: CPR/DECRQM replies depend on ordered terminal state. Keep the rare
-      // clean stateful-query chunk live; after skipped bytes, avoid stale replies.
-      return hiddenRendererStateDirty || !containsStatefulRendererQuery(data)
-    }
-
     function writeHiddenStartupRendererQueries(data: string): void {
       const extracted = extractHiddenStartupRendererQueryData(
         data,
@@ -2500,6 +2440,10 @@ export function connectPanePty(
       }
       // Stateful hidden queries require ordered terminal state. If this pane's
       // hidden xterm is dirty, skipping is safer than sending stale CPR/DECRQM.
+    }
+
+    function isHiddenStartupRendererQueryWindowActive(): boolean {
+      return shouldSnapshotHiddenCodexOutput && hiddenStartupRendererQueryPending.length > 0
     }
 
     function takeHiddenStartupRendererQueryPendingForForeground(data: string): {
@@ -2592,7 +2536,6 @@ export function connectPanePty(
       writeHiddenStartupRendererQueries(data)
       respondToSkippedMode2031Subscribe(data)
       markHiddenOutputRestoreNeeded()
-      hiddenRendererStateDirty = true
       if (hiddenOutputRestoreInFlight) {
         hiddenOutputRestoreFreshSnapshotNeeded = true
       }
@@ -2736,7 +2679,6 @@ export function connectPanePty(
     function clearHiddenOutputRestoreState(): void {
       clearPendingLiveChunksDuringRestore()
       hiddenStartupRendererQueryPending = ''
-      hiddenRendererStateDirty = false
       hiddenOutputRestoreNeeded = false
       hiddenOutputRestorePtyId = null
       hiddenOutputRestoreGeneration += 1
@@ -2819,7 +2761,6 @@ export function connectPanePty(
       writeReplayData('\x1b[2J\x1b[3J\x1b[H')
       writeReplayData(snapshot.data)
       writeReplayData(POST_REPLAY_LIVE_SNAPSHOT_RESET)
-      hiddenRendererStateDirty = false
       recordTerminalOutput(pane.terminal)
       const currentPtyId = transport.getPtyId()
       if (currentPtyId && !getFitOverrideForPty(currentPtyId)) {
@@ -3030,12 +2971,15 @@ export function connectPanePty(
         !foreground &&
         (synchronizedHiddenOutputActive ||
           synchronizedOutputStarted ||
-          (synchronizedHiddenOutputActive && containsSynchronizedOutputEnd(data)))
-      const shouldSkipHiddenOutput = shouldSkipHiddenRendererOutput(
+          containsSynchronizedOutputEnd(data))
+      const shouldSkipHiddenOutput = shouldSkipHiddenRendererOutput({
         foreground,
-        data,
-        synchronizedHiddenOutput
-      )
+        canRestoreHiddenOutput: canUseHiddenOutputSnapshot(transport.getPtyId()),
+        startupRendererQueryWindowActive: isHiddenStartupRendererQueryWindowActive(),
+        synchronizedOutputActive: synchronizedHiddenOutput,
+        allowSynchronizedModelRestore: shouldAllowPrototypeSynchronizedHiddenModelRestore(),
+        data
+      })
       if (shouldSkipHiddenOutput) {
         skipHiddenRendererOutput(data)
       } else if (synchronizedHiddenOutput) {
