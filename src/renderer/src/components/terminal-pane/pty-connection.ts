@@ -82,6 +82,7 @@ import {
 import { createCommandCodeOutputStatusDetector } from './command-code-output-status'
 import type { PtyDataMeta } from './pty-dispatcher'
 import { getEagerPtyBufferHandle } from './pty-dispatcher'
+import { consumePtyTransferAttach } from './terminal-pty-transfer-adoption'
 import { createTerminalGitHubPRLinkDetector } from '@/lib/terminal-github-pr-link-detector'
 import {
   CONPTY_DA1_RESPONSE,
@@ -1047,6 +1048,38 @@ export function connectPanePty(
       }
     })
   }
+  const pendingTerminalInputBeforeConnect: string[] = []
+  const queueTerminalInputBeforeConnect = (data: string): void => {
+    pendingTerminalInputBeforeConnect.push(data)
+  }
+  const flushTerminalInputBeforeConnect = (): void => {
+    if (!transport.isConnected()) {
+      return
+    }
+    const queued = pendingTerminalInputBeforeConnect.splice(0)
+    for (const data of queued) {
+      const currentPtyId = transport.getPtyId()
+      if (
+        isCodexPaneStale({
+          tabId: deps.tabId,
+          worktreeId: deps.worktreeId,
+          panePtyId: currentPtyId
+        })
+      ) {
+        continue
+      }
+      if (currentPtyId && isPtyLocked(currentPtyId)) {
+        continue
+      }
+      if (!transport.sendInput(data)) {
+        pendingTerminalInputBeforeConnect.unshift(data)
+        break
+      }
+      markAcceptedTerminalInputSent()
+      observeAcceptedTerminalInput(data)
+      observeSentTerminalInputIntent(data)
+    }
+  }
   const flushPendingInterruptInference = (): boolean | Promise<boolean> => {
     const pendingWrite = pendingTerminalInputWrite
     if (!pendingWrite) {
@@ -1765,6 +1798,13 @@ export function connectPanePty(
       clearPendingTerminalInputIntent()
       return
     }
+    if (!transport.isConnected()) {
+      // Why: pane extraction focuses the destination xterm before the
+      // frame-deferred PTY attach can complete. Preserve those first bytes
+      // instead of dropping the user's immediate post-drop input.
+      queueTerminalInputBeforeConnect(data)
+      return
+    }
     const intent = pendingTerminalInputIntent
     // Why: real xterm can deliver the terminal byte even when our DOM keydown
     // listener missed the press. Exact Ctrl+C/Escape bytes are still safe to
@@ -2100,6 +2140,7 @@ export function connectPanePty(
         cols,
         rows,
         callbacks: {
+          onConnect: flushTerminalInputBeforeConnect,
           onData: dataCallback,
           onReplayData: replayDataCallback,
           onError: reportError
@@ -3345,6 +3386,7 @@ export function connectPanePty(
               rows,
               sessionId: pendingSessionId,
               callbacks: {
+                onConnect: flushTerminalInputBeforeConnect,
                 onData: dataCallback,
                 onReplayData: replayDataCallback,
                 onError: (message) => {
@@ -3473,6 +3515,10 @@ export function connectPanePty(
       currentTabLivePtyIds.includes(candidateReattachSessionId)
         ? candidateReattachSessionId
         : null
+    const transferredLivePtyId =
+      candidateReattachSessionId && consumePtyTransferAttach(candidateReattachSessionId)
+        ? candidateReattachSessionId
+        : null
     // Why: daemon session IDs encode `${worktreeId}@@${uuid}`. After a daemon
     // crash + cold restore, corrupted or stale session-to-tab mappings can
     // cause a tab in workspace A to hold a ptyId from workspace B. Restoring
@@ -3482,6 +3528,7 @@ export function connectPanePty(
       candidateReattachSessionId &&
       !isRemoteRuntimePtyId(candidateReattachSessionId) &&
       !candidateHasEagerBuffer &&
+      !transferredLivePtyId &&
       isSessionOwnedByWorktree(candidateReattachSessionId, deps.worktreeId)
         ? candidateReattachSessionId
         : null
@@ -3513,6 +3560,7 @@ export function connectPanePty(
         rows,
         sessionId: deferredReattachSessionId,
         callbacks: {
+          onConnect: flushTerminalInputBeforeConnect,
           onData: dataCallback,
           onReplayData: replayDataCallback,
           onError: (message) => {
@@ -3574,14 +3622,20 @@ export function connectPanePty(
           prepareColdRestoreAgentResumeCommand()
           startFreshSpawn()
         })
-    } else if (detachedRemoteLeafPtyId || detachedLivePtyId || eagerLivePtyId) {
+    } else if (
+      detachedRemoteLeafPtyId ||
+      detachedLivePtyId ||
+      eagerLivePtyId ||
+      transferredLivePtyId
+    ) {
       // Why: mirrored web terminal layouts mount one pane per host leaf.
       // Later leaves already have a pane transport, but must still attach to
       // their exact remote PTY instead of spawning replacement host tabs.
       // eagerLivePtyId covers a still-live background PTY (e.g. an automation
       // agent) whose restored id may not equal the tab ptyId yet still has a
       // live eager buffer to adopt.
-      const attachPtyId = detachedRemoteLeafPtyId ?? detachedLivePtyId ?? eagerLivePtyId!
+      const attachPtyId =
+        detachedRemoteLeafPtyId ?? detachedLivePtyId ?? eagerLivePtyId ?? transferredLivePtyId!
       recordPtyConnectDiagnostic(`pane=${pane.id} -> ATTACH detached=${attachPtyId}`)
       allowInitialIdleCacheSeed = false
       // Why: surface synchronous attach failures (e.g., the PTY died between
@@ -3601,6 +3655,7 @@ export function connectPanePty(
           cols,
           rows,
           callbacks: {
+            onConnect: flushTerminalInputBeforeConnect,
             onData: dataCallback,
             onReplayData: replayDataCallback,
             onError: reportError
@@ -3656,6 +3711,7 @@ export function connectPanePty(
               cols,
               rows,
               callbacks: {
+                onConnect: flushTerminalInputBeforeConnect,
                 onData: dataCallback,
                 onReplayData: replayDataCallback,
                 onError: reportError

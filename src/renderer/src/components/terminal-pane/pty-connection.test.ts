@@ -109,6 +109,7 @@ type StoreState = {
 }
 
 type ConnectCallbacks = {
+  onConnect?: () => void
   onData?: (data: string, meta?: { seq?: number; rawLength?: number }) => void
   onReplayData?: (data: string) => void
   onError?: (msg: string) => void
@@ -124,6 +125,7 @@ type MockTransport = {
   sendInput: ReturnType<typeof vi.fn>
   sendInputAccepted?: ReturnType<typeof vi.fn>
   resize: ReturnType<typeof vi.fn>
+  isConnected: ReturnType<typeof vi.fn>
   getPtyId: ReturnType<typeof vi.fn>
   serializeBuffer?: ReturnType<typeof vi.fn>
 }
@@ -242,19 +244,31 @@ vi.mock('./pty-dispatcher', async (importOriginal) => {
 
 function createMockTransport(initialPtyId: string | null = null): MockTransport {
   let ptyId = initialPtyId
+  let connected = true
   const transport = {
-    attach: vi.fn(({ existingPtyId }: { existingPtyId: string }) => {
-      ptyId = existingPtyId
-    }),
-    connect: vi.fn().mockImplementation(async (opts: { sessionId?: string }) => {
-      if (opts.sessionId) {
-        ptyId = opts.sessionId
-        return { id: opts.sessionId }
+    attach: vi.fn(
+      ({ existingPtyId, callbacks }: { existingPtyId: string; callbacks?: ConnectCallbacks }) => {
+        ptyId = existingPtyId
+        connected = true
+        callbacks?.onConnect?.()
       }
-      return ptyId
-    }),
+    ),
+    connect: vi
+      .fn()
+      .mockImplementation(async (opts: { sessionId?: string; callbacks?: ConnectCallbacks }) => {
+        if (opts.sessionId) {
+          ptyId = opts.sessionId
+          connected = true
+          opts.callbacks?.onConnect?.()
+          return { id: opts.sessionId }
+        }
+        connected = ptyId !== null
+        opts.callbacks?.onConnect?.()
+        return ptyId
+      }),
     sendInput: vi.fn(() => true),
     resize: vi.fn(() => true),
+    isConnected: vi.fn(() => connected),
     getPtyId: vi.fn(() => ptyId),
     serializeBuffer: undefined
   } as MockTransport
@@ -2744,6 +2758,111 @@ describe('connectPanePty', () => {
     )
     const { hasPtySerializer } = await import('./pty-buffer-serializer')
     expect(hasPtySerializer(eagerPtyId)).toBe(true)
+  })
+
+  it('adopts a transferred live pane PTY via attach instead of reattaching without an eager buffer', async () => {
+    const transferredPtyId = 'wt-1@@transfer-pty'
+    const { connectPanePty } = await import('./pty-connection')
+    const { markPtyForTransferAttach, clearPtyTransferAttachMarks } =
+      await import('./terminal-pty-transfer-adoption')
+    const transport = createMockTransport()
+    transportFactoryQueue.push(transport)
+    mockStoreState = {
+      ...mockStoreState,
+      tabsByWorktree: { 'wt-1': [{ id: 'tab-1', ptyId: transferredPtyId }] },
+      ptyIdsByTabId: { 'tab-1': [transferredPtyId] },
+      terminalLayoutsByTabId: {
+        'tab-1': {
+          root: { type: 'leaf', leafId: LEAF_1 },
+          activeLeafId: LEAF_1,
+          expandedLeafId: null,
+          ptyIdsByLeafId: { [LEAF_1]: transferredPtyId }
+        }
+      }
+    } as StoreState
+    const deps = createDeps({
+      restoredLeafId: LEAF_1,
+      restoredPtyIdByLeafId: { [LEAF_1]: transferredPtyId }
+    })
+
+    markPtyForTransferAttach(transferredPtyId)
+    connectPanePty(createPane(1) as never, createManager(1) as never, deps as never)
+    await flushAsyncTicks()
+    clearPtyTransferAttachMarks()
+
+    expect(transport.attach).toHaveBeenCalledWith(
+      expect.objectContaining({ existingPtyId: transferredPtyId })
+    )
+    expect(transport.connect).not.toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: transferredPtyId })
+    )
+  })
+
+  it('queues immediate terminal input until a transferred PTY attach connects', async () => {
+    const transferredPtyId = 'wt-1@@transfer-pty'
+    const { connectPanePty } = await import('./pty-connection')
+    const { markPtyForTransferAttach, clearPtyTransferAttachMarks } =
+      await import('./terminal-pty-transfer-adoption')
+    const transport = createMockTransport()
+    let connected = false
+    let currentPtyId: string | null = null
+    let attachCallbacks: ConnectCallbacks | undefined
+    transport.isConnected.mockImplementation(() => connected)
+    transport.getPtyId.mockImplementation(() => currentPtyId)
+    transport.attach.mockImplementation(
+      (opts: { existingPtyId: string; callbacks?: ConnectCallbacks }) => {
+        currentPtyId = opts.existingPtyId
+        attachCallbacks = opts.callbacks
+      }
+    )
+    transportFactoryQueue.push(transport)
+    mockStoreState = {
+      ...mockStoreState,
+      tabsByWorktree: { 'wt-1': [{ id: 'tab-1', ptyId: transferredPtyId }] },
+      ptyIdsByTabId: { 'tab-1': [transferredPtyId] },
+      terminalLayoutsByTabId: {
+        'tab-1': {
+          root: { type: 'leaf', leafId: LEAF_1 },
+          activeLeafId: LEAF_1,
+          expandedLeafId: null,
+          ptyIdsByLeafId: { [LEAF_1]: transferredPtyId }
+        }
+      }
+    } as StoreState
+    const pane = createPane(1)
+    const terminalInputRef: { current?: (data: string) => void } = {}
+    ;(
+      pane.terminal as unknown as {
+        onData: (handler: (data: string) => void) => { dispose: () => void }
+      }
+    ).onData = vi.fn((handler: (data: string) => void) => {
+      terminalInputRef.current = handler
+      return { dispose: vi.fn() }
+    })
+
+    markPtyForTransferAttach(transferredPtyId)
+    connectPanePty(
+      pane as never,
+      createManager(1) as never,
+      createDeps({
+        restoredLeafId: LEAF_1,
+        restoredPtyIdByLeafId: { [LEAF_1]: transferredPtyId }
+      }) as never
+    )
+    await flushAsyncTicks()
+    clearPtyTransferAttachMarks()
+
+    const terminalInput = terminalInputRef.current
+    if (!terminalInput) {
+      throw new Error('terminal input handler was not registered')
+    }
+    terminalInput('p')
+    expect(transport.sendInput).not.toHaveBeenCalled()
+
+    connected = true
+    attachCallbacks?.onConnect?.()
+
+    expect(transport.sendInput).toHaveBeenCalledWith('p')
   })
 
   it('does not adopt another tab live eager PTY from a stale restored leaf binding', async () => {
