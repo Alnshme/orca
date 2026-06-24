@@ -164,6 +164,20 @@ export function supportsBrowserPageFlag(commandPath: string[]): boolean {
   ].includes(joined)
 }
 
+// Why: the flags a command actually accepts are its own allowedFlags plus the
+// always-accepted globals and the conditional --page. validateCommandAndFlags and
+// agent-context must report the same effective set so the schema doesn't
+// under-report valid flags like --json/--help.
+export function effectiveAllowedFlags(spec: CommandSpec): string[] {
+  return [
+    ...new Set([
+      ...GLOBAL_FLAGS,
+      ...spec.allowedFlags,
+      ...(supportsBrowserPageFlag(spec.path) ? ['page'] : [])
+    ])
+  ]
+}
+
 export function isCommandGroup(commandPath: string[]): boolean {
   return (
     (commandPath.length === 1 &&
@@ -258,13 +272,10 @@ export function validateCommandAndFlags(specs: CommandSpec[], parsed: ParsedArgs
   for (const flag of parsed.flags.keys()) {
     const isGlobalFlag = GLOBAL_FLAGS.includes(flag)
     if (!isGlobalFlag && !spec.allowedFlags.includes(flag) && !(flag === 'page' && pageAllowed)) {
-      const validFlags = [
-        ...new Set([...GLOBAL_FLAGS, ...spec.allowedFlags, ...(pageAllowed ? ['page'] : [])])
-      ]
       throw new RuntimeClientError(
         'invalid_argument',
         `Unknown flag --${flag} for command: ${spec.path.join(' ')}`,
-        unknownFlagData(flag, validFlags)
+        unknownFlagData(flag, effectiveAllowedFlags(spec))
       )
     }
   }
