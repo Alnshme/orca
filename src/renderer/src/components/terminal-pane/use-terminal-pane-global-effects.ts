@@ -15,6 +15,7 @@ import { surfaceStaleAgentRow } from './stale-agent-row'
 import { useAppStore } from '@/store'
 import { useTerminalScrollVisibilityMemory } from './use-terminal-scroll-visibility-memory'
 import { useTerminalContainerFitSync } from './use-terminal-container-fit-sync'
+import { scheduleVisibleResumeSettledRefits } from './visible-resume-refit-scheduler'
 import { handleTerminalProgrammaticTextPaste } from './terminal-programmatic-text-paste'
 import {
   hideTerminalVisibility,
@@ -64,6 +65,7 @@ export function useTerminalPaneGlobalEffects({
   // otherwise leak WebGL contexts — openTerminal() unconditionally creates
   // one — and exhaust Chromium's ~8-context budget across worktrees.
   const wasVisibleRef = useRef(true)
+  const cancelVisibleResumeSettledRefitsRef = useRef<(() => void) | null>(null)
   const wasWorktreeActiveRef = useRef(isWorktreeActive)
   const hasCompletedVisibleResumeRef = useRef(false)
   const renderingSuspendedByVisibilityRef = useRef(false)
@@ -82,6 +84,13 @@ export function useTerminalPaneGlobalEffects({
   useTerminalContainerFitSync({ isVisible, isSyncFitEnabled, managerRef, containerRef })
 
   useEffect(() => {
+    return () => {
+      cancelVisibleResumeSettledRefitsRef.current?.()
+      cancelVisibleResumeSettledRefitsRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
     const manager = managerRef.current
     if (!manager) {
       return
@@ -91,6 +100,7 @@ export function useTerminalPaneGlobalEffects({
     isActiveRef.current = isActive
     isVisibleRef.current = isVisible
     if (isVisible) {
+      const resumedFromHidden = !wasVisible
       const shouldUseLightTabResume =
         isWorktreeActive &&
         hasCompletedVisibleResumeRef.current &&
@@ -104,6 +114,14 @@ export function useTerminalPaneGlobalEffects({
         captureViewportPositions,
         withSuppressedScrollTracking
       })
+      if (resumedFromHidden) {
+        cancelVisibleResumeSettledRefitsRef.current?.()
+        cancelVisibleResumeSettledRefitsRef.current = scheduleVisibleResumeSettledRefits({
+          manager,
+          managerRef,
+          isVisibleRef
+        })
+      }
       renderingSuspendedByVisibilityRef.current = false
       wasVisibleRef.current = true
       wasWorktreeActiveRef.current = isWorktreeActive
@@ -112,6 +130,8 @@ export function useTerminalPaneGlobalEffects({
       applyPendingFollowOutputRequests()
       return
     } else {
+      cancelVisibleResumeSettledRefitsRef.current?.()
+      cancelVisibleResumeSettledRefitsRef.current = null
       const hiddenState = hideTerminalVisibility({
         manager,
         wasVisible,
