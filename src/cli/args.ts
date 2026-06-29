@@ -46,6 +46,7 @@ export const BOOLEAN_FLAGS = new Set([
   'parent-current',
   'ready',
   'relations',
+  'reinstall',
   'restore-window',
   'return-preamble',
   'run-hooks',
@@ -215,12 +216,14 @@ export function isCommandGroup(commandPath: string[]): boolean {
 export function normalizeCommandPositionals(specs: CommandSpec[], parsed: ParsedArgs): ParsedArgs {
   for (const spec of specs) {
     const positionalArgs = spec.positionalArgs ?? []
-    // Why: match against the canonical path AND any alias so an aliased
-    // invocation is rewritten to the canonical path here, before dispatch and
-    // validation run. This is the single canonicalization point — dispatch then
-    // keys the handler map on `spec.path`, never the alias the user typed.
+    // Why: match against the canonical path AND any alias, so an aliased
+    // invocation is rewritten to the canonical path here — the single
+    // canonicalization point before dispatch and validation. A positional count
+    // of 0 still matches (canonicalizes with nothing to bind); fewer positionals
+    // than declared is allowed for optional trailing positionals.
     for (const base of specPaths(spec)) {
-      if (parsed.commandPath.length !== base.length + positionalArgs.length) {
+      const positionalCount = parsed.commandPath.length - base.length
+      if (positionalCount < 0 || positionalCount > positionalArgs.length) {
         continue
       }
       if (!matches(parsed.commandPath.slice(0, base.length), base)) {
@@ -230,10 +233,12 @@ export function normalizeCommandPositionals(specs: CommandSpec[], parsed: Parsed
       const values = parsed.commandPath.slice(base.length)
       // Why: validation runs inside main's error-reporting path, so normalization
       // records ambiguity instead of throwing before CLI errors can be formatted.
-      const positionalFlagConflicts = positionalArgs.filter((name) => flags.has(name))
-      positionalArgs.forEach((name, index) => {
+      const providedPositionals = values.map((_, index) => positionalArgs[index])
+      const positionalFlagConflicts = providedPositionals.filter((name) => flags.has(name))
+      values.forEach((value, index) => {
+        const name = positionalArgs[index]
         if (!flags.has(name)) {
-          flags.set(name, values[index])
+          flags.set(name, value)
         }
       })
       return { commandPath: spec.path, flags, positionalFlagConflicts }
