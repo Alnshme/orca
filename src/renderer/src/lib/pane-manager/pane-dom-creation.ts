@@ -126,6 +126,9 @@ export function createPaneDOM(
     terminalTuiScrollSensitivity: options.terminalTuiScrollSensitivity,
     terminalGpuAcceleration: options.terminalGpuAcceleration ?? 'auto',
     gpuRenderingEnabled: ENABLE_WEBGL_RENDERER,
+    // Why: opacity is applied later via applyTerminalAppearance; panes start
+    // opaque so WebGL can attach before transparent clear handling is needed.
+    terminalTransparencyEnabled: false,
     webglAttachmentDeferred: false,
     webglDisabledAfterContextLoss: false,
     hasComplexScriptOutput: false,

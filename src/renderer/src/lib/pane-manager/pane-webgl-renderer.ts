@@ -4,6 +4,10 @@ import {
   getTerminalWebglAutoDecision,
   resetTerminalWebglAutoDecision
 } from './terminal-webgl-auto-policy'
+import {
+  installTransparentWebglClear,
+  uninstallTransparentWebglClear
+} from './pane-webgl-transparent-clear'
 
 export const ENABLE_WEBGL_RENDERER = true
 let suggestedRendererType: 'dom' | undefined
@@ -51,7 +55,9 @@ export function disposeWebgl(
     return
   }
   try {
-    pane.webglAddon.dispose()
+    const webglAddon = pane.webglAddon
+    uninstallTransparentWebglClear(webglAddon)
+    webglAddon.dispose()
   } catch {
     /* ignore */
   }
@@ -117,6 +123,15 @@ export function attachWebgl(pane: ManagedPaneInternal): void {
     })
     pane.terminal.loadAddon(webglAddon)
     pane.webglAddon = webglAddon
+    if (pane.terminalTransparencyEnabled && !installTransparentWebglClear(webglAddon)) {
+      console.warn(
+        '[terminal] WebGL transparent-background clear unavailable for pane',
+        pane.id,
+        '— using DOM renderer'
+      )
+      disposeWebgl(pane, { refreshDimensions: true })
+      return
+    }
     refreshTerminalAfterWebglAttach(pane)
   } catch (err) {
     if (pane.terminalGpuAcceleration === 'auto') {

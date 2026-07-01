@@ -87,6 +87,9 @@ export type PaneRenderingDiagnostics = {
   paneId: number
   terminalGpuAcceleration: GlobalSettings['terminalGpuAcceleration']
   gpuRenderingEnabled: boolean
+  // Why: background transparency needs special WebGL clear handling (#6491);
+  // surface it so logs can explain renderer fallback decisions.
+  terminalTransparencyEnabled: boolean
   webglAttachmentDeferred: boolean
   webglDisabledAfterContextLoss: boolean
   hasComplexScriptOutput: boolean
@@ -112,6 +115,9 @@ export type ManagedPaneInternal = {
   terminalTuiScrollSensitivity?: () => number | undefined
   terminalGpuAcceleration: GlobalSettings['terminalGpuAcceleration']
   gpuRenderingEnabled: boolean
+  // Why: when terminal background opacity < 1, xterm's WebGL renderer must
+  // clear its alpha canvas before redraws to avoid background flicker (#6491).
+  terminalTransparencyEnabled: boolean
   webglAttachmentDeferred: boolean
   webglDisabledAfterContextLoss: boolean
   // Why: expose complex-output diagnostics without changing renderer choice;
