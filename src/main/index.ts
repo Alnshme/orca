@@ -101,6 +101,7 @@ import { attachMainWindowServices } from './window/attach-main-window-services'
 import { createMainWindow, loadMainWindow } from './window/createMainWindow'
 import { createSystemTray, destroySystemTray } from './tray/system-tray'
 import { focusExistingMainWindow } from './window/focus-existing-window'
+import { GlobalHotkeyManager } from './global-hotkey/global-hotkey-manager'
 import { CodexAccountService } from './codex-accounts/service'
 import { CodexRuntimeHomeService } from './codex-accounts/runtime-home-service'
 import {
@@ -199,6 +200,7 @@ let watcherShutdownPromise: Promise<void> | null = null
 let watcherShutdownDone = false
 let automations: AutomationService | null = null
 let keybindings: KeybindingService | null = null
+let globalHotkeyManager: GlobalHotkeyManager | null = null
 let expectedRendererReload: { webContentsId: number; until: number } | null = null
 let firstWindowStartupServicesReady: Promise<void> = Promise.resolve()
 // Why: GPU child crashes clustered right after launch indicate a broken driver;
@@ -1556,6 +1558,17 @@ app.whenReady().then(async () => {
   initializeBrowserSessionsForApp()
   agentAwakeService = new AgentAwakeService()
   agentAwakeService.setEnabled(store.getSettings().keepComputerAwakeWhileAgentsRun)
+  // Why: register the global show/hide hotkey early so it's available as soon
+  // as the app launches, even before the main window finishes loading.
+  if (!isServeMode && store) {
+    globalHotkeyManager = new GlobalHotkeyManager({
+      store,
+      getMainWindow: () => mainWindow,
+      openMainWindow: () => openMainWindow(),
+      warn: console.warn
+    })
+    globalHotkeyManager.start()
+  }
   // Why: disk-hydrated status rows are UI continuity only. The service starts
   // from an empty snapshot; only hook events observed in this runtime can keep
   // the local computer awake.
@@ -2026,6 +2039,9 @@ app.on('will-quit', (e) => {
   // Why: before-quit can still be aborted by renderer beforeunload; wait until
   // the committed quit path before removing the Windows notification icon.
   destroySystemTray()
+  // Why: unregister the global hotkey on quit to avoid leaked OS-level registrations.
+  globalHotkeyManager?.stop()
+  globalHotkeyManager = null
   // Why: stats.flush() must run before killAllPty() so it can read the
   // live agent state and emit synthetic agent_stop events for agents that
   // are still running. killAllPty() does not call runtime.onPtyExit(),
