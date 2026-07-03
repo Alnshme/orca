@@ -1,6 +1,10 @@
 #!/usr/bin/env node
 
 import { pathToFileURL } from 'node:url'
+import {
+  parseDesktopReleaseTag,
+  previousDesktopReleaseTagFromGit
+} from './previous-desktop-release-tag.mjs'
 
 const API_VERSION = '2022-11-28'
 const MAX_RELEASE_BODY_LENGTH = 120_000
@@ -43,10 +47,19 @@ export function truncateReleaseBody(body, maxLength = MAX_RELEASE_BODY_LENGTH) {
   return `${body.slice(0, availableLength).trimEnd()}${TRUNCATION_NOTICE}`
 }
 
+function resolvePreviousTag(tag, previousTag) {
+  const resolvedPreviousTag = previousTag ?? previousDesktopReleaseTagFromGit(tag)
+  if (resolvedPreviousTag && !parseDesktopReleaseTag(resolvedPreviousTag)) {
+    throw new Error(`previousTag must be a desktop release tag: ${resolvedPreviousTag}`)
+  }
+  return resolvedPreviousTag
+}
+
 export async function createDraftRelease({
   repo,
   tag,
   token,
+  previousTag,
   fetchImpl = fetch,
   log = console.log
 }) {
@@ -60,16 +73,23 @@ export async function createDraftRelease({
     throw new Error('token is required')
   }
 
+  const boundedPreviousTag = resolvePreviousTag(tag, previousTag)
+  const generateNotesBody = {
+    tag_name: tag,
+    target_commitish: tag,
+    ...(boundedPreviousTag ? { previous_tag_name: boundedPreviousTag } : {})
+  }
+
+  // Why: draft releases are invisible to GitHub's generate-notes baseline.
+  // Passing the previous desktop tag keeps each release from accumulating
+  // notes from older drafts.
   const releaseNotes = await githubJson(
     fetchImpl,
     `https://api.github.com/repos/${repo}/releases/generate-notes`,
     token,
     {
       method: 'POST',
-      body: JSON.stringify({
-        tag_name: tag,
-        target_commitish: tag
-      })
+      body: JSON.stringify(generateNotesBody)
     }
   )
 
@@ -104,7 +124,8 @@ async function main() {
   const tag = process.argv[2]
   const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN
   const repo = process.env.GITHUB_REPOSITORY || 'stablyai/orca'
-  await createDraftRelease({ repo, tag, token })
+  const previousTag = process.env.PREVIOUS_TAG
+  await createDraftRelease({ repo, tag, token, previousTag })
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

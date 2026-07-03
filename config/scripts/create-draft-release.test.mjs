@@ -35,6 +35,7 @@ describe('createDraftRelease', () => {
       repo: 'stablyai/orca',
       tag: 'v1.4.36',
       token: 'token',
+      previousTag: 'v1.4.35',
       fetchImpl,
       log: vi.fn()
     })
@@ -46,7 +47,8 @@ describe('createDraftRelease', () => {
         method: 'POST',
         body: JSON.stringify({
           tag_name: 'v1.4.36',
-          target_commitish: 'v1.4.36'
+          target_commitish: 'v1.4.36',
+          previous_tag_name: 'v1.4.35'
         })
       })
     )
@@ -58,6 +60,7 @@ describe('createDraftRelease', () => {
         body: expect.any(String)
       })
     )
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
 
     const createBody = JSON.parse(fetchImpl.mock.calls[1][1].body)
     expect(createBody).toMatchObject({
@@ -80,11 +83,47 @@ describe('createDraftRelease', () => {
       repo: 'stablyai/orca',
       tag: 'v1.4.36-rc.1',
       token: 'token',
+      previousTag: 'v1.4.36',
       fetchImpl,
       log: vi.fn()
     })
 
     const createBody = JSON.parse(fetchImpl.mock.calls[1][1].body)
     expect(createBody.prerelease).toBe(true)
+  })
+
+  it('omits previous_tag_name when no previous desktop release exists', async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ name: 'v1.0.0', body: 'notes' }))
+      .mockResolvedValueOnce(jsonResponse({ tag_name: 'v1.0.0', draft: true }))
+
+    await createDraftRelease({
+      repo: 'stablyai/orca',
+      tag: 'v1.0.0',
+      token: 'token',
+      previousTag: '',
+      fetchImpl,
+      log: vi.fn()
+    })
+
+    const generateNotesBody = JSON.parse(fetchImpl.mock.calls[0][1].body)
+    expect(generateNotesBody).toEqual({
+      tag_name: 'v1.0.0',
+      target_commitish: 'v1.0.0'
+    })
+  })
+
+  it('rejects a non-desktop previous tag', async () => {
+    await expect(
+      createDraftRelease({
+        repo: 'stablyai/orca',
+        tag: 'v1.4.36',
+        token: 'token',
+        previousTag: 'mobile-v0.0.12',
+        fetchImpl: vi.fn(),
+        log: vi.fn()
+      })
+    ).rejects.toThrow('previousTag must be a desktop release tag')
   })
 })
