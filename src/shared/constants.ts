@@ -326,6 +326,10 @@ export function getDefaultSettings(homedir: string): GlobalSettings {
     agentDefaultEnv: { ...DEFAULT_TUI_AGENT_ENV },
     agentYoloDefaultsMigrated: true,
     agentStatusHooksEnabled: true,
+    managedAgentSkillSetupPromptsEnabled: true,
+    managedAgentSkillRestartPromptRequests: [],
+    // Why: keep silent skill mutation opt-in while the verified updater is experimental.
+    managedAgentSkillBackgroundUpdatesEnabled: false,
     tabAutoGenerateTitle: false,
     confirmClosePinnedTab: true,
     keepComputerAwakeWhileAgentsRun: false,

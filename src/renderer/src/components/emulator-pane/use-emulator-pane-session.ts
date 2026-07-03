@@ -61,7 +61,12 @@ export function useEmulatorPaneSession({
   const refreshDevices = useCallback(async (bootedTarget?: string | null) => {
     try {
       // Unified list so Android devices/AVDs appear alongside iOS simulators.
-      const raw = (await callRuntimeRpc({ kind: 'local' }, 'emulator.listDevices', {})) as {
+      const raw = (await callRuntimeRpc(
+        { kind: 'local' },
+        'emulator.listDevices',
+        {},
+        { suppressFeatureInteraction: true }
+      )) as {
         id: string
         name: string
         state: string
@@ -190,11 +195,16 @@ export function useEmulatorPaneSession({
           setStreamKey(null)
           liveTargetRef.current = null
         }
-        const res = (await callRuntimeRpc({ kind: 'local' }, 'emulator.attach', {
-          device: target,
-          worktree: worktreeId,
-          focus: false
-        })) as { attached?: boolean; info?: EmulatorPaneSession['info'] }
+        const res = (await callRuntimeRpc(
+          { kind: 'local' },
+          'emulator.attach',
+          {
+            device: target,
+            worktree: worktreeId,
+            focus: false
+          },
+          { suppressFeatureInteraction: true }
+        )) as { attached?: boolean; info?: EmulatorPaneSession['info'] }
         if (!mountedRef.current) {
           // Why: attach can finish after the tab closes, after the earlier
           // unmount shutdown already no-op'd because the session was not registered yet.

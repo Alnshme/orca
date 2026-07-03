@@ -154,7 +154,9 @@
             "36761d9604": "不明なキーバインド 操作「{{value0}}」は無視されました。",
             "d2e43e426a": "{{value0}} はオブジェクトでなければなりません。",
             "fb290366b2": "ウェブでは利用できません。",
-            "76122208ca": "「{{value0}}」のショートカットは無視されました: {{value1}}"
+            "76122208ca": "「{{value0}}」のショートカットは無視されました: {{value1}}",
+            "remoteManagedSkillRuntime": "リモートランタイムはバックグラウンドでは更新されません。",
+            "remoteManagedSkillCooldown": "Orca は最近この管理対象スキルのチェックを試行したため、クールダウン中です。"
           }
         },
         "runtime": {
@@ -3443,6 +3445,56 @@
           "cd7893fbc1": "スキャンスキル",
           "35b9a724a0": "利用可能",
           "0c74e7ff34": "ローカル"
+        },
+        "ManagedAgentSkillSetupDialogHost": {
+          "title": "エージェントスキルの設定が必要です",
+          "panelTitle": "管理対象エージェントスキルを設定",
+          "terminalTitle": "エージェントスキルを設定",
+          "terminalAria": "エージェントスキル設定ターミナル",
+          "update": "更新",
+          "install": "インストール",
+          "review": "確認",
+          "recheck": "再チェック",
+          "dontShowAgain": "今後表示しない",
+          "notNow": "今はしない",
+          "promptsDisabledToast": "エージェントスキル設定プロンプトはオフです",
+          "promptsDisabledToastDescription": "Settings → Agents で再度オンにできます。",
+          "promptsDisableFailedToast": "エージェントスキル設定プロンプトをオフにできませんでした",
+          "promptsDisableFailedToastDescription": "Settings → Agents からもう一度お試しください。",
+          "openSettings": "設定を開く",
+          "linearWorktreeContext": "A worktree was started from a Linear task. {{actionLabel}} the Linear agent skill to enable agents to read and update Linear issues.",
+          "agentOrchestrationContext": "Orca Orchestration was used. {{actionLabel}} the orchestration skill to enable agents to coordinate reliably.",
+          "agentComputerUseContext": "Computer Use was used. {{actionLabel}} the Computer Use skill to enable agents to control apps reliably.",
+          "agentOrcaCliContext": "The Orca CLI skill is needed. {{actionLabel}} the CLI skill to enable this workflow to continue reliably.",
+          "targetRequired": "Orca はこのスキルを読み取るランタイムを解決できませんでした。",
+          "unsupportedSkill": "これは Orca 管理のエージェントスキルではありません。",
+          "repairRequiredRuntime": "Orca がスキルを検査する前に、選択したランタイムの修復が必要です。",
+          "remoteRuntime": "リモートランタイムはバックグラウンドでは更新されません。",
+          "wslRuntime": "このバージョンでは WSL スキル更新は手動です。",
+          "missingInstall": "選択したランタイムに管理対象スキルがインストールされていません。",
+          "projectInstall": "プロジェクトスコープのスキルはバックグラウンドでは更新されません。",
+          "ambiguousInstall": "Orca はこのスキルのグローバルコピーとプロジェクトスコープのコピーの両方を見つけました。",
+          "bundledOrPluginInstall": "Orca はバンドルスキルやプラグインキャッシュのスキルを変更しません。",
+          "symlinkedGlobalInstall": "シンボリックリンクされたグローバルスキルは、まだバックグラウンド更新に対して安全ではありません。",
+          "unsupportedCliContract": "このビルドには検証済みの skills CLI 更新契約が含まれていません。",
+          "expectedHashMissing": "このビルドには、この管理対象スキルの期待ハッシュが含まれていません。",
+          "lockfileMissing": "Orca はグローバル skills ロックファイルを見つけられませんでした。",
+          "lockfileMalformed": "グローバル skills ロックファイルを解析できませんでした。",
+          "lockfileUnsupportedSchema": "グローバル skills ロックファイルは対応していないスキーマバージョンを使用しています。",
+          "lockEntryMissing": "グローバル skills ロックファイルはこのスキルを追跡していません。",
+          "lockEntryUnmanagedSource": "インストール済みスキルは Orca 管理のソースとして追跡されていません。",
+          "backgroundUpdateDisabled": "スキルの自動更新がオフになっているため、この更新には手動確認が必要です。",
+          "cooldown": "Orca は最近この管理対象スキルのチェックを試行したため、クールダウン中です。",
+          "updateFailed": "管理対象スキルの更新コマンドに失敗しました。",
+          "updateTimeout": "管理対象スキルの更新コマンドがタイムアウトしました。",
+          "linearWorktreeContextBeforeWorkspace": "A worktree was started from a Linear task in ",
+          "linearWorktreeContextAfterWorkspace": ". {{actionLabel}} the Linear agent skill to enable agents to read and update Linear issues.",
+          "agentOrchestrationContextBeforeWorkspace": "Orca Orchestration was used in ",
+          "agentOrchestrationContextAfterWorkspace": ". {{actionLabel}} the orchestration skill to enable agents to coordinate reliably.",
+          "agentComputerUseContextBeforeWorkspace": "Computer Use was used in ",
+          "agentComputerUseContextAfterWorkspace": ". {{actionLabel}} the Computer Use skill to enable agents to control apps reliably.",
+          "agentOrcaCliContextBeforeWorkspace": "The Orca CLI skill is needed in ",
+          "agentOrcaCliContextAfterWorkspace": ". {{actionLabel}} the CLI skill to enable this workflow to continue reliably."
         }
       },
       "sidebar": {
@@ -4544,6 +4596,35 @@
         }
       },
       "settings": {
+        "managed": {
+          "agent": {
+            "skill": {
+              "background": {
+                "updates": {
+                  "title": "検証済み Orca スキルを自動更新",
+                  "description": "実験的機能です。有効にすると、ワークフローで必要になったときに、Orca は検証済みの Orca 管理グローバルスキルをバックグラウンドで更新できます。オフの場合、Orca は更新を手動で確認するよう求めます。",
+                  "search": {
+                    "experimental": "experimental"
+                  }
+                }
+              },
+              "setup": {
+                "prompts": {
+                  "title": "エージェントスキル設定プロンプトを表示",
+                  "description": "Orca のワークフローで未インストールまたは古い管理対象スキルが必要になったとき、インストールまたは更新のプロンプトを表示します。",
+                  "search": {
+                    "agent": "エージェント",
+                    "skills": "スキル",
+                    "setup": "設定",
+                    "prompt": "プロンプト",
+                    "install": "インストール",
+                    "update": "更新"
+                  }
+                }
+              }
+            }
+          }
+        },
         "AccountsPane": {
           "c2d2751587": "アカウントの削除",
           "dbb9626ed1": "キャンセル",

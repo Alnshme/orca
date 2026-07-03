@@ -1,8 +1,23 @@
-import { ipcMain } from 'electron'
+import { BrowserWindow, ipcMain } from 'electron'
 import type { Store } from '../persistence'
 import { discoverSkills } from '../skills/discovery'
-import type { SkillDiscoveryResult, SkillDiscoveryTarget } from '../../shared/skills'
+import type {
+  ManagedAgentSkillEnsureRequest,
+  ManagedAgentSkillEnsureResult,
+  SkillDiscoveryResult,
+  SkillDiscoveryTarget
+} from '../../shared/skills'
+import { shouldEmitManagedAgentSkillFallback } from '../../shared/skills'
 import { getDefaultWslDistro, getWslHome } from '../wsl'
+import { getManagedSkillUpdateCoordinator } from '../skills/managed-skill-update-coordinator-registry'
+import {
+  publishManagedSkillFallback,
+  publishManagedSkillUpdated
+} from '../skills/managed-skill-events'
+import {
+  flushManagedSkillRestartPromptRequests,
+  recordManagedSkillRestartPromptRequest
+} from '../skills/managed-skill-restart-prompts'
 
 type SkillDiscoveryRuntimeTarget =
   | { runtime: 'host' }
@@ -55,4 +70,65 @@ export function registerSkillsHandlers(store: Store): void {
       return cwd ? discoverSkills({ repos: [], cwd }) : discoverSkills({ repos: store.getRepos() })
     }
   )
+
+  ipcMain.handle(
+    'skills:ensureManagedReady',
+    async (
+      event,
+      request: ManagedAgentSkillEnsureRequest
+    ): Promise<ManagedAgentSkillEnsureResult> => {
+      const result = await getManagedSkillUpdateCoordinator(store).ensureManagedReady(request)
+      if (shouldEmitManagedAgentSkillFallback(result)) {
+        publishManagedSkillFallback(result)
+        event.sender.send('skills:managedFallback', result)
+      }
+      if (result.status === 'updated') {
+        sendManagedSkillUpdated(result)
+      }
+      return result
+    }
+  )
+
+  ipcMain.handle(
+    'skills:deferManagedReadyPrompt',
+    (_event, request: ManagedAgentSkillEnsureRequest): void => {
+      recordManagedSkillRestartPromptRequest(store, request)
+    }
+  )
+
+  ipcMain.handle(
+    'skills:flushRestartPrompts',
+    async (event): Promise<ManagedAgentSkillEnsureResult[]> => {
+      const results = await flushManagedSkillRestartPromptRequests(store)
+      for (const result of results) {
+        if (shouldEmitManagedAgentSkillFallback(result)) {
+          publishManagedSkillFallback(result)
+          event.sender.send('skills:managedFallback', result)
+        } else if (result.status === 'updated') {
+          sendManagedSkillUpdated(result)
+        }
+      }
+      return results
+    }
+  )
+}
+
+export function sendManagedSkillFallback(result: ManagedAgentSkillEnsureResult): void {
+  if (!shouldEmitManagedAgentSkillFallback(result)) {
+    return
+  }
+  publishManagedSkillFallback(result)
+  for (const window of BrowserWindow.getAllWindows()) {
+    window.webContents.send('skills:managedFallback', result)
+  }
+}
+
+export function sendManagedSkillUpdated(result: ManagedAgentSkillEnsureResult): void {
+  if (result.status !== 'updated') {
+    return
+  }
+  publishManagedSkillUpdated(result)
+  for (const window of BrowserWindow.getAllWindows()) {
+    window.webContents.send('skills:managedUpdated', result)
+  }
 }

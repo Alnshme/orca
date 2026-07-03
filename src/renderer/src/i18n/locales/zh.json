@@ -154,7 +154,9 @@
             "36761d9604": "未知的键绑定操作“{{value0}}”被忽略。",
             "d2e43e426a": "{{value0}} 必须是一个对象。",
             "fb290366b2": "无法在网络上使用。",
-            "76122208ca": "“{{value0}}”的快捷方式被忽略：{{value1}}"
+            "76122208ca": "“{{value0}}”的快捷方式被忽略：{{value1}}",
+            "remoteManagedSkillRuntime": "远程运行时不会在后台更新。",
+            "remoteManagedSkillCooldown": "Orca 最近已尝试此托管技能检查，正在等待重试。"
           }
         },
         "runtime": {
@@ -3443,6 +3445,56 @@
           "cd7893fbc1": "正在扫描技能",
           "35b9a724a0": "可用的",
           "0c74e7ff34": "当地的"
+        },
+        "ManagedAgentSkillSetupDialogHost": {
+          "title": "需要设置代理技能",
+          "panelTitle": "设置托管代理技能",
+          "terminalTitle": "设置代理技能",
+          "terminalAria": "代理技能设置终端",
+          "update": "更新",
+          "install": "安装",
+          "review": "审查",
+          "recheck": "重新检查",
+          "dontShowAgain": "不再显示",
+          "notNow": "稍后",
+          "promptsDisabledToast": "代理技能设置提示已关闭",
+          "promptsDisabledToastDescription": "可在 Settings → Agents 中重新开启。",
+          "promptsDisableFailedToast": "无法关闭代理技能设置提示",
+          "promptsDisableFailedToastDescription": "请从 Settings → Agents 重试。",
+          "openSettings": "打开设置",
+          "linearWorktreeContext": "A worktree was started from a Linear task. {{actionLabel}} the Linear agent skill to enable agents to read and update Linear issues.",
+          "agentOrchestrationContext": "Orca Orchestration was used. {{actionLabel}} the orchestration skill to enable agents to coordinate reliably.",
+          "agentComputerUseContext": "Computer Use was used. {{actionLabel}} the Computer Use skill to enable agents to control apps reliably.",
+          "agentOrcaCliContext": "The Orca CLI skill is needed. {{actionLabel}} the CLI skill to enable this workflow to continue reliably.",
+          "targetRequired": "Orca 无法解析应读取此技能的运行时。",
+          "unsupportedSkill": "这不是 Orca 托管的代理技能。",
+          "repairRequiredRuntime": "所选运行时需要修复，Orca 才能检查其技能。",
+          "remoteRuntime": "远程运行时不会在后台更新。",
+          "wslRuntime": "此版本中 WSL 技能更新需要手动完成。",
+          "missingInstall": "所选运行时未安装托管技能。",
+          "projectInstall": "项目范围的技能不会在后台更新。",
+          "ambiguousInstall": "Orca 找到了此技能的全局副本和项目范围副本。",
+          "bundledOrPluginInstall": "Orca 不会修改捆绑技能或插件缓存技能。",
+          "symlinkedGlobalInstall": "符号链接的全局技能目前还不能安全地进行后台更新。",
+          "unsupportedCliContract": "此构建不包含经过验证的 skills CLI 更新契约。",
+          "expectedHashMissing": "此构建不包含此托管技能的预期哈希。",
+          "lockfileMissing": "Orca 找不到全局 skills 锁定文件。",
+          "lockfileMalformed": "无法解析全局 skills 锁定文件。",
+          "lockfileUnsupportedSchema": "全局 skills 锁定文件使用了不受支持的架构版本。",
+          "lockEntryMissing": "全局 skills 锁定文件未跟踪此技能。",
+          "lockEntryUnmanagedSource": "已安装的技能未被跟踪为 Orca 托管来源。",
+          "backgroundUpdateDisabled": "自动技能更新已关闭，因此此次更新需要手动审核。",
+          "cooldown": "Orca 最近已尝试此托管技能检查，正在等待重试。",
+          "updateFailed": "托管技能更新命令失败。",
+          "updateTimeout": "托管技能更新命令超时。",
+          "linearWorktreeContextBeforeWorkspace": "A worktree was started from a Linear task in ",
+          "linearWorktreeContextAfterWorkspace": ". {{actionLabel}} the Linear agent skill to enable agents to read and update Linear issues.",
+          "agentOrchestrationContextBeforeWorkspace": "Orca Orchestration was used in ",
+          "agentOrchestrationContextAfterWorkspace": ". {{actionLabel}} the orchestration skill to enable agents to coordinate reliably.",
+          "agentComputerUseContextBeforeWorkspace": "Computer Use was used in ",
+          "agentComputerUseContextAfterWorkspace": ". {{actionLabel}} the Computer Use skill to enable agents to control apps reliably.",
+          "agentOrcaCliContextBeforeWorkspace": "The Orca CLI skill is needed in ",
+          "agentOrcaCliContextAfterWorkspace": ". {{actionLabel}} the CLI skill to enable this workflow to continue reliably."
         }
       },
       "sidebar": {
@@ -4544,6 +4596,35 @@
         }
       },
       "settings": {
+        "managed": {
+          "agent": {
+            "skill": {
+              "background": {
+                "updates": {
+                  "title": "自动更新已验证的 Orca 技能",
+                  "description": "实验性功能。启用后，当工作流需要技能时，Orca 可以在后台更新已验证的 Orca 托管全局技能。关闭时，Orca 会要求你手动审核更新。",
+                  "search": {
+                    "experimental": "experimental"
+                  }
+                }
+              },
+              "setup": {
+                "prompts": {
+                  "title": "显示代理技能设置提示",
+                  "description": "当 Orca 工作流需要缺失或过期的托管技能时，显示安装或更新提示。",
+                  "search": {
+                    "agent": "代理",
+                    "skills": "技能",
+                    "setup": "设置",
+                    "prompt": "提示",
+                    "install": "安装",
+                    "update": "更新"
+                  }
+                }
+              }
+            }
+          }
+        },
         "AccountsPane": {
           "c2d2751587": "删除账户",
           "dbb9626ed1": "取消",

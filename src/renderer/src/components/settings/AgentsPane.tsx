@@ -19,6 +19,10 @@ import {
 } from './agent-generated-tab-title-copy'
 import { getAgentStatusHooksDescription, getAgentStatusHooksTitle } from './agent-status-hooks-copy'
 import {
+  getManagedAgentSkillSetupPromptsDescription,
+  getManagedAgentSkillSetupPromptsTitle
+} from './managed-agent-skill-setup-prompts-copy'
+import {
   SettingsBadge,
   SettingsSegmentedControl,
   SettingsSubsectionHeader,
@@ -840,6 +844,8 @@ export function AgentsPane({
 
       <AgentStatusHooksSetting settings={settings} updateSettings={updateSettings} />
 
+      <ManagedAgentSkillSetupPromptsSetting settings={settings} updateSettings={updateSettings} />
+
       <AgentGeneratedTabTitlesSetting settings={settings} updateSettings={updateSettings} />
 
       <AgentAwakeSetting settings={settings} updateSettings={updateSettings} />
@@ -981,6 +987,28 @@ export function AgentStatusHooksSetting({
           })
         }
         ariaLabel={getAgentStatusHooksTitle()}
+      />
+    </section>
+  )
+}
+
+export function ManagedAgentSkillSetupPromptsSetting({
+  settings,
+  updateSettings
+}: AgentsPaneProps): React.JSX.Element {
+  const enabled = settings.managedAgentSkillSetupPromptsEnabled !== false
+  return (
+    <section className="space-y-3">
+      <SettingsSwitchRow
+        label={getManagedAgentSkillSetupPromptsTitle()}
+        description={getManagedAgentSkillSetupPromptsDescription()}
+        checked={enabled}
+        onChange={() =>
+          updateSettings({
+            managedAgentSkillSetupPromptsEnabled: !enabled
+          })
+        }
+        ariaLabel={getManagedAgentSkillSetupPromptsTitle()}
       />
     </section>
   )

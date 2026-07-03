@@ -10,6 +10,7 @@ import { useAppStore } from '../../store'
 import { getAgentGeneratedTabTitlesTitle } from './agent-generated-tab-title-copy'
 import { getAgentStatusHooksTitle } from './agent-status-hooks-copy'
 import { getAgentAwakeDescription, getAgentAwakeTitle } from './agent-awake-copy'
+import { getManagedAgentSkillSetupPromptsTitle } from './managed-agent-skill-setup-prompts-copy'
 import { AgentAwakeSetting } from './AgentAwakeSetting'
 import { AgentRuntimeSetting } from './AgentRuntimeSetting'
 import {
@@ -18,6 +19,7 @@ import {
   AgentGeneratedTabTitlesSetting,
   AgentStatusHooksSetting,
   AgentsPane,
+  ManagedAgentSkillSetupPromptsSetting,
   getAgentsPaneSearchEntries,
   buildAgentAvailabilitySettingsUpdate,
   createAgentAvailabilityUpdateQueue
@@ -162,7 +164,12 @@ describe('AgentsPane', () => {
     expect(markup).toContain(
       'Keeps this computer and display awake while agents are working. Orca also asks this device to stay awake when the lid is closed, subject to its power policy.'
     )
-    expect(markup).toContain('aria-checked="false"')
+    expect(markup).toContain('Show agent skill setup prompts')
+    expect(markup).toContain(
+      'When an Orca workflow needs a missing or outdated managed skill, show a prompt to install or update it.'
+    )
+    expect(markup).toContain('aria-checked="true"')
+    expect(markup).not.toContain('Automatically update verified Orca skills')
   })
 
   it('renders the agent runtime control on Windows-class hosts', () => {
@@ -267,6 +274,24 @@ describe('AgentsPane', () => {
     })
   })
 
+  it('disables managed skill setup prompts from the default on state', () => {
+    const updateSettings = vi.fn()
+    const element = ManagedAgentSkillSetupPromptsSetting({
+      settings: getDefaultSettings('/tmp'),
+      updateSettings
+    })
+
+    const updatesSwitch = findSwitchRow(element, getManagedAgentSkillSetupPromptsTitle())
+    expect(updatesSwitch.props.checked).toBe(true)
+
+    const onChange = updatesSwitch.props.onChange as () => void
+    onChange()
+
+    expect(updateSettings).toHaveBeenCalledWith({
+      managedAgentSkillSetupPromptsEnabled: false
+    })
+  })
+
   it('toggles generated tab titles with the next value', () => {
     const updateSettings = vi.fn()
     const element = AgentGeneratedTabTitlesSetting({
@@ -298,6 +323,13 @@ describe('AgentsPane', () => {
     expect(matchesSettingsSearch('hooks', getAgentsPaneSearchEntries())).toBe(true)
     expect(matchesSettingsSearch('waiting', getAgentsPaneSearchEntries())).toBe(true)
     expect(matchesSettingsSearch('codex', getAgentsPaneSearchEntries())).toBe(true)
+  })
+
+  it('includes managed skill prompt search metadata', () => {
+    expect(matchesSettingsSearch('prompt', getAgentsPaneSearchEntries())).toBe(true)
+    expect(matchesSettingsSearch('setup', getAgentsPaneSearchEntries())).toBe(true)
+    expect(matchesSettingsSearch('install', getAgentsPaneSearchEntries())).toBe(true)
+    expect(matchesSettingsSearch('skills', getAgentsPaneSearchEntries())).toBe(true)
   })
 
   it('includes generated title search metadata', () => {

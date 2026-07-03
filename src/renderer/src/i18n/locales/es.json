@@ -154,7 +154,9 @@
             "36761d9604": "Se ignoró la acción de combinación de teclas desconocida \"{{value0}}\".",
             "d2e43e426a": "{{value0}} debe ser un objeto.",
             "fb290366b2": "No disponible en la web.",
-            "76122208ca": "Se ignoró el acceso directo para \"{{value0}}\": {{value1}}"
+            "76122208ca": "Se ignoró el acceso directo para \"{{value0}}\": {{value1}}",
+            "remoteManagedSkillRuntime": "Los entornos de ejecución remotos no se actualizan en segundo plano.",
+            "remoteManagedSkillCooldown": "Orca intentó recientemente esta comprobación de habilidad administrada y está esperando antes de volver a intentarlo."
           }
         },
         "runtime": {
@@ -3443,6 +3445,56 @@
           "cd7893fbc1": "Habilidades de escaneo",
           "35b9a724a0": "Disponible",
           "0c74e7ff34": "Local"
+        },
+        "ManagedAgentSkillSetupDialogHost": {
+          "title": "Se necesita configurar la habilidad del agente",
+          "panelTitle": "Configurar habilidad de agente administrada",
+          "terminalTitle": "Configurar habilidad de agente",
+          "terminalAria": "Terminal de configuración de habilidad de agente",
+          "update": "Actualizar",
+          "install": "Instalar",
+          "review": "Revisar",
+          "recheck": "Volver a comprobar",
+          "dontShowAgain": "No volver a mostrar",
+          "notNow": "Ahora no",
+          "promptsDisabledToast": "Los avisos de configuración de habilidades de agente están desactivados",
+          "promptsDisabledToastDescription": "Puedes volver a activarlos en Configuración → Agentes.",
+          "promptsDisableFailedToast": "No se pudieron desactivar los avisos de configuración de habilidades de agente",
+          "promptsDisableFailedToastDescription": "Inténtalo de nuevo desde Configuración → Agentes.",
+          "openSettings": "Abrir Configuración",
+          "linearWorktreeContext": "A worktree was started from a Linear task. {{actionLabel}} the Linear agent skill to enable agents to read and update Linear issues.",
+          "agentOrchestrationContext": "Orca Orchestration was used. {{actionLabel}} the orchestration skill to enable agents to coordinate reliably.",
+          "agentComputerUseContext": "Computer Use was used. {{actionLabel}} the Computer Use skill to enable agents to control apps reliably.",
+          "agentOrcaCliContext": "The Orca CLI skill is needed. {{actionLabel}} the CLI skill to enable this workflow to continue reliably.",
+          "targetRequired": "Orca no pudo resolver el entorno de ejecución que debe leer esta habilidad.",
+          "unsupportedSkill": "Esta no es una habilidad de agente administrada por Orca.",
+          "repairRequiredRuntime": "El entorno de ejecución seleccionado necesita reparación antes de que Orca pueda inspeccionar sus habilidades.",
+          "remoteRuntime": "Los entornos de ejecución remotos no se actualizan en segundo plano.",
+          "wslRuntime": "Las actualizaciones de habilidades en WSL son manuales en esta versión.",
+          "missingInstall": "La habilidad administrada no está instalada en el entorno de ejecución seleccionado.",
+          "projectInstall": "Las habilidades con alcance de proyecto no se actualizan en segundo plano.",
+          "ambiguousInstall": "Orca encontró copias globales y con alcance de proyecto de esta habilidad.",
+          "bundledOrPluginInstall": "Orca no modifica habilidades incluidas ni de caché de plugins.",
+          "symlinkedGlobalInstall": "Las habilidades globales con enlaces simbólicos aún no son seguras para actualizaciones en segundo plano.",
+          "unsupportedCliContract": "Esta compilación no incluye el contrato verificado de actualización de la CLI de skills.",
+          "expectedHashMissing": "Esta compilación no incluye un hash esperado para esta habilidad administrada.",
+          "lockfileMissing": "Orca no pudo encontrar el lockfile global de skills.",
+          "lockfileMalformed": "No se pudo analizar el lockfile global de skills.",
+          "lockfileUnsupportedSchema": "El lockfile global de skills usa una versión de esquema no compatible.",
+          "lockEntryMissing": "El lockfile global de skills no registra esta habilidad.",
+          "lockEntryUnmanagedSource": "La habilidad instalada no está registrada como origen administrado por Orca.",
+          "backgroundUpdateDisabled": "Las actualizaciones automáticas de habilidades están desactivadas, por lo que esta actualización necesita revisión manual.",
+          "cooldown": "Orca intentó recientemente esta comprobación de habilidad administrada y está esperando antes de volver a intentarlo.",
+          "updateFailed": "El comando de actualización de la habilidad administrada falló.",
+          "updateTimeout": "El comando de actualización de la habilidad administrada agotó el tiempo de espera.",
+          "linearWorktreeContextBeforeWorkspace": "A worktree was started from a Linear task in ",
+          "linearWorktreeContextAfterWorkspace": ". {{actionLabel}} the Linear agent skill to enable agents to read and update Linear issues.",
+          "agentOrchestrationContextBeforeWorkspace": "Orca Orchestration was used in ",
+          "agentOrchestrationContextAfterWorkspace": ". {{actionLabel}} the orchestration skill to enable agents to coordinate reliably.",
+          "agentComputerUseContextBeforeWorkspace": "Computer Use was used in ",
+          "agentComputerUseContextAfterWorkspace": ". {{actionLabel}} the Computer Use skill to enable agents to control apps reliably.",
+          "agentOrcaCliContextBeforeWorkspace": "The Orca CLI skill is needed in ",
+          "agentOrcaCliContextAfterWorkspace": ". {{actionLabel}} the CLI skill to enable this workflow to continue reliably."
         }
       },
       "sidebar": {
@@ -4553,6 +4605,35 @@
                     "setting": {
                       "f8bda25f29": "Mantenga actualizado el principal local"
                     }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "managed": {
+          "agent": {
+            "skill": {
+              "background": {
+                "updates": {
+                  "title": "Actualizar automáticamente habilidades verificadas de Orca",
+                  "description": "Experimental. Cuando está activado, Orca puede actualizar en segundo plano las habilidades globales verificadas administradas por Orca cuando un flujo de trabajo las necesita. Cuando está desactivado, Orca te pide revisar las actualizaciones manualmente.",
+                  "search": {
+                    "experimental": "experimental"
+                  }
+                }
+              },
+              "setup": {
+                "prompts": {
+                  "title": "Mostrar avisos de configuración de habilidades de agente",
+                  "description": "Cuando un flujo de trabajo de Orca necesite una habilidad administrada faltante o desactualizada, muestra un aviso para instalarla o actualizarla.",
+                  "search": {
+                    "agent": "agente",
+                    "skills": "habilidades",
+                    "setup": "configuración",
+                    "prompt": "aviso",
+                    "install": "instalar",
+                    "update": "actualizar"
                   }
                 }
               }

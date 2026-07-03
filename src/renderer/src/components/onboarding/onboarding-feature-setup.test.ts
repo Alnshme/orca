@@ -118,9 +118,6 @@ describe('onboarding feature setup runner', () => {
     })
 
     expect(text).toBe(ALL_SKILL_INSTALL_COMMAND)
-    expect(text).toBe(
-      'npx skills add https://github.com/stablyai/orca --skill orca-cli computer-use orchestration orca-linear --global'
-    )
   })
 
   it('builds privacy-safe telemetry payloads for selected feature setup items', () => {

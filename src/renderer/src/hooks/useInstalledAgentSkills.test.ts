@@ -115,6 +115,50 @@ describe('hasInstalledAgentSkill', () => {
     ).toBe(true)
   })
 
+  it('filters repo skills to the requested project root', () => {
+    expect(
+      hasInstalledAgentSkill(
+        [
+          skill({
+            name: 'linear-tickets',
+            sourceKind: 'repo',
+            sourceLabel: 'Repo current .agents',
+            rootPath: '/repo/current/.agents/skills',
+            directoryPath: '/repo/current/.agents/skills/linear-tickets',
+            skillFilePath: '/repo/current/.agents/skills/linear-tickets/SKILL.md'
+          }),
+          skill({
+            id: 'skill-2',
+            name: 'linear-tickets',
+            sourceKind: 'repo',
+            sourceLabel: 'Repo other .agents',
+            rootPath: '/repo/other/.agents/skills',
+            directoryPath: '/repo/other/.agents/skills/linear-tickets',
+            skillFilePath: '/repo/other/.agents/skills/linear-tickets/SKILL.md'
+          })
+        ],
+        'linear-tickets',
+        { projectRootPath: '/repo/current', sourceKinds: ['repo'] }
+      )
+    ).toBe(true)
+    expect(
+      hasInstalledAgentSkill(
+        [
+          skill({
+            name: 'linear-tickets',
+            sourceKind: 'repo',
+            sourceLabel: 'Repo other .agents',
+            rootPath: '/repo/other/.agents/skills',
+            directoryPath: '/repo/other/.agents/skills/linear-tickets',
+            skillFilePath: '/repo/other/.agents/skills/linear-tickets/SKILL.md'
+          })
+        ],
+        'linear-tickets',
+        { projectRootPath: '/repo/current', sourceKinds: ['repo'] }
+      )
+    ).toBe(false)
+  })
+
   it('matches installed skills by any accepted name', () => {
     expect(
       hasInstalledAgentSkillNamed(
@@ -221,6 +265,29 @@ describe('discoverInstalledAgentSkills', () => {
     const freshResult = discoveryResult([skill({ name: 'orca-cli' })])
     secondScan.resolve(freshResult)
     await expect(forcedRefresh).resolves.toBe(freshResult)
+  })
+
+  it('reuses an in-flight forced refresh for the same target', async () => {
+    const forcedScan = deferred<SkillDiscoveryResult>()
+    const discover = vi.fn<() => Promise<SkillDiscoveryResult>>()
+    discover.mockReturnValueOnce(forcedScan.promise)
+    vi.stubGlobal('window', {
+      api: { skills: { discover } }
+    })
+
+    const firstForcedRefresh =
+      _installedAgentSkillDiscoveryInternalsForTests.discoverInstalledAgentSkills(true)
+    const secondForcedRefresh =
+      _installedAgentSkillDiscoveryInternalsForTests.discoverInstalledAgentSkills(true)
+
+    expect(discover).toHaveBeenCalledTimes(1)
+
+    const freshResult = discoveryResult([skill({ name: 'orca-cli' })])
+    forcedScan.resolve(freshResult)
+
+    await expect(firstForcedRefresh).resolves.toBe(freshResult)
+    await expect(secondForcedRefresh).resolves.toBe(freshResult)
+    expect(discover).toHaveBeenCalledTimes(1)
   })
 
   it('caches host and WSL discovery results separately', async () => {

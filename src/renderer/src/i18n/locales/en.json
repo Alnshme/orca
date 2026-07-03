@@ -154,7 +154,9 @@
             "36761d9604": "Unknown keybinding action \"{{value0}}\" was ignored.",
             "d2e43e426a": "{{value0}} must be an object.",
             "fb290366b2": "Unavailable on web.",
-            "76122208ca": "Shortcut for \"{{value0}}\" was ignored: {{value1}}"
+            "76122208ca": "Shortcut for \"{{value0}}\" was ignored: {{value1}}",
+            "remoteManagedSkillRuntime": "This skill is on a remote runtime, so Orca needs you to update it there.",
+            "remoteManagedSkillCooldown": "Orca recently tried this managed-skill check and is cooling down."
           }
         },
         "runtime": {
@@ -3443,6 +3445,56 @@
           "cd7893fbc1": "Scanning skills",
           "35b9a724a0": "Available",
           "0c74e7ff34": "Local"
+        },
+        "ManagedAgentSkillSetupDialogHost": {
+          "title": "Agent skill setup needed",
+          "panelTitle": "Set up managed agent skill",
+          "terminalTitle": "Set up agent skill",
+          "terminalAria": "Agent skill setup terminal",
+          "update": "Update",
+          "install": "Install",
+          "review": "Review",
+          "recheck": "Re-check",
+          "dontShowAgain": "Don't show again",
+          "notNow": "Not now",
+          "promptsDisabledToast": "Agent skill setup prompts are off",
+          "promptsDisabledToastDescription": "Turn them back on in Settings → Agents.",
+          "promptsDisableFailedToast": "Couldn't turn off agent skill setup prompts",
+          "promptsDisableFailedToastDescription": "Try again from Settings → Agents.",
+          "openSettings": "Open Settings",
+          "linearWorktreeContext": "A worktree was started from a Linear task. {{actionLabel}} the Linear agent skill to enable agents to read and update Linear issues.",
+          "agentOrchestrationContext": "Orca Orchestration was used. {{actionLabel}} the orchestration skill to enable agents to coordinate reliably.",
+          "agentComputerUseContext": "Computer Use was used. {{actionLabel}} the Computer Use skill to enable agents to control apps reliably.",
+          "agentOrcaCliContext": "The Orca CLI skill is needed. {{actionLabel}} the CLI skill to enable this workflow to continue reliably.",
+          "linearWorktreeContextBeforeWorkspace": "A worktree was started from a Linear task in ",
+          "linearWorktreeContextAfterWorkspace": ". {{actionLabel}} the Linear agent skill to enable agents to read and update Linear issues.",
+          "agentOrchestrationContextBeforeWorkspace": "Orca Orchestration was used in ",
+          "agentOrchestrationContextAfterWorkspace": ". {{actionLabel}} the orchestration skill to enable agents to coordinate reliably.",
+          "agentComputerUseContextBeforeWorkspace": "Computer Use was used in ",
+          "agentComputerUseContextAfterWorkspace": ". {{actionLabel}} the Computer Use skill to enable agents to control apps reliably.",
+          "agentOrcaCliContextBeforeWorkspace": "The Orca CLI skill is needed in ",
+          "agentOrcaCliContextAfterWorkspace": ". {{actionLabel}} the CLI skill to enable this workflow to continue reliably.",
+          "targetRequired": "Orca couldn't tell which runtime should use this skill.",
+          "unsupportedSkill": "This isn't an Orca-managed skill.",
+          "repairRequiredRuntime": "This runtime needs repair before Orca can inspect its skills.",
+          "remoteRuntime": "This skill is on a remote runtime, so Orca needs you to update it there.",
+          "wslRuntime": "This skill is in WSL, so Orca needs you to update it there.",
+          "missingInstall": "This skill isn't installed for this runtime yet.",
+          "projectInstall": "This skill is installed in the project, so Orca won't update it automatically.",
+          "ambiguousInstall": "Orca found more than one copy of this skill and needs you to choose the right one.",
+          "bundledOrPluginInstall": "This skill comes from Orca or a plugin, so Orca won't modify it here.",
+          "symlinkedGlobalInstall": "This global skill is symlinked, so Orca won't change it automatically.",
+          "unsupportedCliContract": "This Orca build can't verify skill updates yet.",
+          "expectedHashMissing": "This Orca build can't verify the expected version of this skill.",
+          "lockfileMissing": "Orca couldn't find the global skills lockfile needed to verify this update.",
+          "lockfileMalformed": "Orca couldn't read the global skills lockfile needed to verify this update.",
+          "lockfileUnsupportedSchema": "The global skills lockfile uses a format Orca doesn't support yet.",
+          "lockEntryMissing": "The global skills lockfile doesn't track this skill, so Orca can't verify the update.",
+          "lockEntryUnmanagedSource": "This installed skill isn't tracked as Orca-managed, so Orca won't update it automatically.",
+          "backgroundUpdateDisabled": "Automatic skill updates are off, so Orca needs you to run this update.",
+          "cooldown": "Orca recently tried this managed-skill check and is cooling down.",
+          "updateFailed": "Orca tried to update this skill automatically, but the command failed.",
+          "updateTimeout": "Orca tried to update this skill automatically, but the command timed out."
         }
       },
       "sidebar": {
@@ -4553,6 +4605,35 @@
                     "setting": {
                       "f8bda25f29": "Keep Local Main Up to Date"
                     }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "managed": {
+          "agent": {
+            "skill": {
+              "background": {
+                "updates": {
+                  "title": "Automatically update verified Orca skills",
+                  "description": "Experimental. When enabled, Orca can update verified Orca-managed global skills in the background when a workflow needs them. When off, Orca asks you to review updates manually.",
+                  "search": {
+                    "experimental": "experimental"
+                  }
+                }
+              },
+              "setup": {
+                "prompts": {
+                  "title": "Show agent skill setup prompts",
+                  "description": "When an Orca workflow needs a missing or outdated managed skill, show a prompt to install or update it.",
+                  "search": {
+                    "agent": "agent",
+                    "skills": "skills",
+                    "setup": "setup",
+                    "prompt": "prompt",
+                    "install": "install",
+                    "update": "update"
                   }
                 }
               }

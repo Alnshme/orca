@@ -7,8 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentSkillSetupPanel } from './AgentSkillSetupPanel'
 import { TooltipProvider } from '../ui/tooltip'
 
-const INSTALL_COMMAND = 'npx skills add https://github.com/stablyai/orca --skill orca-cli --global'
-const UPDATE_COMMAND = 'npx skills update orca-cli --global'
+const INSTALL_COMMAND =
+  'npx --yes skills add https://github.com/stablyai/orca --skill orca-cli --global --yes'
+const UPDATE_COMMAND = 'npx --yes skills update orca-cli --global --yes'
 
 const mocks = vi.hoisted(() => ({
   clipboardWrite: vi.fn(),
@@ -215,6 +216,13 @@ describe('AgentSkillSetupPanel', () => {
     const html = renderPanel({ installDisabled: true })
 
     expect(buttonMarkupByLabel(html, 'Install')).toContain('disabled=""')
+  })
+
+  it('omits description copy when the enclosing surface already provides context', () => {
+    const html = renderPanel({ description: undefined, hideHeader: true })
+
+    expect(html).not.toContain('Enables agents to use Orca workflows.')
+    expect(buttonLabels(html)).toEqual(['Install', 'Re-check'])
   })
 
   it('opens not-installed setup with the install command for preview, copy, and terminal', async () => {

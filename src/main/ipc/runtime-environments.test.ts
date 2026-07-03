@@ -20,7 +20,8 @@ const {
   sendRemoteRuntimeSharedControlRequestMock,
   subscribeRemoteRuntimeSharedControlRequestMock,
   getRemoteRuntimeSharedControlDiagnosticsMock,
-  closeRemoteRuntimeRequestConnectionMock
+  closeRemoteRuntimeRequestConnectionMock,
+  recordManagedSkillRestartPromptRequestMock
 } = vi.hoisted(() => ({
   handleMock: vi.fn(),
   onMock: vi.fn(),
@@ -33,7 +34,8 @@ const {
   sendRemoteRuntimeSharedControlRequestMock: vi.fn(),
   subscribeRemoteRuntimeSharedControlRequestMock: vi.fn(),
   getRemoteRuntimeSharedControlDiagnosticsMock: vi.fn(),
-  closeRemoteRuntimeRequestConnectionMock: vi.fn()
+  closeRemoteRuntimeRequestConnectionMock: vi.fn(),
+  recordManagedSkillRestartPromptRequestMock: vi.fn()
 }))
 
 vi.mock('electron', () => ({
@@ -57,6 +59,10 @@ vi.mock('./runtime-environment-request-connections', () => ({
   subscribeRemoteRuntimeSharedControlRequest: subscribeRemoteRuntimeSharedControlRequestMock,
   getRemoteRuntimeSharedControlDiagnostics: getRemoteRuntimeSharedControlDiagnosticsMock,
   closeRemoteRuntimeRequestConnection: closeRemoteRuntimeRequestConnectionMock
+}))
+
+vi.mock('../skills/managed-skill-restart-prompts', () => ({
+  recordManagedSkillRestartPromptRequest: recordManagedSkillRestartPromptRequestMock
 }))
 
 import { registerRuntimeEnvironmentHandlers } from './runtime-environments'
@@ -97,6 +103,7 @@ describe('registerRuntimeEnvironmentHandlers', () => {
     getRemoteRuntimeSharedControlDiagnosticsMock.mockReset()
     getRemoteRuntimeSharedControlDiagnosticsMock.mockReturnValue(null)
     closeRemoteRuntimeRequestConnectionMock.mockReset()
+    recordManagedSkillRestartPromptRequestMock.mockReset()
   })
 
   afterEach(() => {
@@ -398,6 +405,78 @@ describe('registerRuntimeEnvironmentHandlers', () => {
       75
     )
     expect(sendRemoteRuntimeConnectionRequestMock).not.toHaveBeenCalled()
+  })
+
+  it('records managed skill restart prompts after remote runtime feature RPCs', async () => {
+    registerRuntimeEnvironmentHandlers({} as never)
+    sendRemoteRuntimeRequestMock.mockResolvedValue({
+      id: 'rpc-orchestration',
+      ok: true,
+      result: { accepted: true },
+      _meta: { runtimeId: 'runtime-remote' }
+    })
+
+    const add = handler<
+      { name: string; pairingCode: string },
+      { environment: { id: string; name: string } }
+    >('runtimeEnvironments:addFromPairingCode')
+    await add(null, { name: 'desk', pairingCode: pairingCode() })
+
+    const call = handler<
+      { selector: string; method: string; params?: unknown; timeoutMs?: number },
+      { ok: true; result: unknown }
+    >('runtimeEnvironments:call')
+    await expect(
+      call(null, {
+        selector: 'desk',
+        method: 'orchestration.send',
+        params: { message: 'coordinate' }
+      })
+    ).resolves.toMatchObject({ ok: true })
+
+    await vi.waitFor(() => {
+      expect(recordManagedSkillRestartPromptRequestMock).toHaveBeenCalledWith(expect.anything(), {
+        skillName: 'orchestration',
+        context: 'agent-orchestration',
+        remoteRuntime: true
+      })
+    })
+  })
+
+  it('nudges orca-cli readiness after remote emulator runtime RPCs', async () => {
+    registerRuntimeEnvironmentHandlers({} as never)
+    sendRemoteRuntimeRequestMock.mockResolvedValue({
+      id: 'rpc-emulator',
+      ok: true,
+      result: { tapped: true },
+      _meta: { runtimeId: 'runtime-remote' }
+    })
+
+    const add = handler<
+      { name: string; pairingCode: string },
+      { environment: { id: string; name: string } }
+    >('runtimeEnvironments:addFromPairingCode')
+    await add(null, { name: 'desk', pairingCode: pairingCode() })
+
+    const call = handler<
+      { selector: string; method: string; params?: unknown; timeoutMs?: number },
+      { ok: true; result: unknown }
+    >('runtimeEnvironments:call')
+    await expect(
+      call(null, {
+        selector: 'desk',
+        method: 'emulator.tap',
+        params: { x: 10, y: 20 }
+      })
+    ).resolves.toMatchObject({ ok: true })
+
+    await vi.waitFor(() => {
+      expect(recordManagedSkillRestartPromptRequestMock).toHaveBeenCalledWith(expect.anything(), {
+        skillName: 'orca-cli',
+        context: 'agent-orca-cli',
+        remoteRuntime: true
+      })
+    })
   })
 
   it('falls back to one-shot RPC when the saved runtime lacks shared-control support', async () => {
