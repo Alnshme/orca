@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, type Dispatch, type SetStateAction } from 'react'
-import { CircleStop, Loader2 } from 'lucide-react'
+import { CircleStop, FolderPlus, Loader2 } from 'lucide-react'
 import { DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -20,6 +20,7 @@ type AddRepoNestedImportStepProps = {
   onGroupNameChange: (value: string) => void
   onSelectedPathsChange: Dispatch<SetStateAction<Set<string>>>
   onImport: (mode: 'group' | 'separate') => void
+  onAddFolderAsIs: () => void
   onStopScan: () => void
 }
 
@@ -32,6 +33,7 @@ export function AddRepoNestedImportStep({
   onGroupNameChange,
   onSelectedPathsChange,
   onImport,
+  onAddFolderAsIs,
   onStopScan
 }: AddRepoNestedImportStepProps): React.JSX.Element {
   const folderName = getRuntimePathBasename(scan.selectedPath) || scan.selectedPath
@@ -138,27 +140,43 @@ export function AddRepoNestedImportStep({
           />
         </div>
         <div className="flex shrink-0 flex-wrap justify-end gap-2">
-          <Button
-            onClick={() => handleImport('separate')}
-            disabled={isAdding || scanInProgress || selectedPaths.size === 0}
-            variant="outline"
-          >
-            {showSeparateSpinner ? <Loader2 className="size-3.5 animate-spin" /> : null}
-            {translate(
-              'auto.components.sidebar.AddRepoNestedImportStep.aa0247680d',
-              'No, import separately'
-            )}
-          </Button>
-          <Button
-            onClick={() => handleImport('group')}
-            disabled={isAdding || scanInProgress || selectedPaths.size === 0}
-          >
-            {showGroupSpinner ? <Loader2 className="size-3.5 animate-spin" /> : null}
-            {translate(
-              'auto.components.sidebar.AddRepoNestedImportStep.a0bc4d1f8e',
-              'Yes, import as group'
-            )}
-          </Button>
+          {selectedPaths.size === 0 ? (
+            // Why: the review appears for a non-git parent folder; with nothing
+            // selected the only meaningful action is adding the folder itself,
+            // so surface just that instead of dead disabled import buttons.
+            <Button
+              onClick={onAddFolderAsIs}
+              disabled={isAdding || scanInProgress}
+              variant="outline"
+            >
+              <FolderPlus className="size-3.5" />
+              {translate(
+                'auto.components.sidebar.AddRepoNestedImportStep.addFolderAsIs',
+                'Add folder as-is'
+              )}
+            </Button>
+          ) : (
+            <>
+              <Button
+                onClick={() => handleImport('separate')}
+                disabled={isAdding || scanInProgress}
+                variant="outline"
+              >
+                {showSeparateSpinner ? <Loader2 className="size-3.5 animate-spin" /> : null}
+                {translate(
+                  'auto.components.sidebar.AddRepoNestedImportStep.aa0247680d',
+                  'No, import separately'
+                )}
+              </Button>
+              <Button onClick={() => handleImport('group')} disabled={isAdding || scanInProgress}>
+                {showGroupSpinner ? <Loader2 className="size-3.5 animate-spin" /> : null}
+                {translate(
+                  'auto.components.sidebar.AddRepoNestedImportStep.a0bc4d1f8e',
+                  'Yes, import as group'
+                )}
+              </Button>
+            </>
+          )}
         </div>
       </div>
     </>

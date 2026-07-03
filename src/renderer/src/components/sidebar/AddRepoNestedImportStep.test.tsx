@@ -41,6 +41,7 @@ function renderStepMarkup(
           onGroupNameChange={vi.fn()}
           onSelectedPathsChange={vi.fn()}
           onImport={vi.fn()}
+          onAddFolderAsIs={vi.fn()}
           onStopScan={vi.fn()}
           {...overrides}
         />
@@ -58,6 +59,11 @@ function findButton(container: HTMLElement, label: string): HTMLButtonElement {
   }
   return button
 }
+
+// The escape button renders a leading FolderPlus <svg> before its label, so the
+// disabled-state matcher must tolerate the icon between the tag and the text.
+const ADD_FOLDER_DISABLED =
+  /<button[^>]*disabled=""[^>]*>(?:<svg[\s\S]*?<\/svg>)?\s*Add folder as-is<\/button>/
 
 describe('AddRepoNestedImportStep', () => {
   let root: Root | null = null
@@ -102,6 +108,69 @@ describe('AddRepoNestedImportStep', () => {
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Yes, import as group<\/button>/)
   })
 
+  it('shows only the add-folder escape when no repos are selected', () => {
+    // Why: with nothing selected, importing is meaningless — surface only the
+    // folder escape and hide the import actions entirely (not just disable).
+    const html = renderStepMarkup({ selectedPaths: new Set() })
+
+    expect(html).toContain('Add folder as-is')
+    expect(html).not.toContain('No, import separately')
+    expect(html).not.toContain('Yes, import as group')
+    expect(html).not.toMatch(ADD_FOLDER_DISABLED)
+  })
+
+  it('hides the add-folder escape once repositories are selected', () => {
+    const html = renderStepMarkup()
+
+    expect(html).not.toContain('Add folder as-is')
+    expect(html).toContain('No, import separately')
+    expect(html).toContain('Yes, import as group')
+  })
+
+  it('disables the add-folder escape while scanning or adding', () => {
+    expect(renderStepMarkup({ selectedPaths: new Set(), scanInProgress: true })).toMatch(
+      ADD_FOLDER_DISABLED
+    )
+    expect(renderStepMarkup({ selectedPaths: new Set(), isAdding: true })).toMatch(
+      ADD_FOLDER_DISABLED
+    )
+  })
+
+  it('invokes the add-folder escape on click', () => {
+    const onAddFolderAsIs = vi.fn()
+    const host = document.createElement('div')
+    container = host
+    document.body.appendChild(host)
+    root = createRoot(host)
+
+    act(() => {
+      root?.render(
+        <TooltipProvider>
+          <Dialog open>
+            <AddRepoNestedImportStep
+              scan={scan}
+              groupName=""
+              selectedPaths={new Set()}
+              isAdding={false}
+              scanInProgress={false}
+              onGroupNameChange={vi.fn()}
+              onSelectedPathsChange={vi.fn()}
+              onImport={vi.fn()}
+              onAddFolderAsIs={onAddFolderAsIs}
+              onStopScan={vi.fn()}
+            />
+          </Dialog>
+        </TooltipProvider>
+      )
+    })
+
+    act(() => {
+      findButton(host, 'Add folder as-is').click()
+    })
+
+    expect(onAddFolderAsIs).toHaveBeenCalledTimes(1)
+  })
+
   it('maps the group choice to grouped import and the separate choice to separate import', () => {
     const onImport = vi.fn()
     const host = document.createElement('div')
@@ -122,6 +191,7 @@ describe('AddRepoNestedImportStep', () => {
               onGroupNameChange={vi.fn()}
               onSelectedPathsChange={vi.fn()}
               onImport={onImport}
+              onAddFolderAsIs={vi.fn()}
               onStopScan={vi.fn()}
             />
           </Dialog>
@@ -162,6 +232,7 @@ describe('AddRepoNestedImportStep', () => {
                 onImport(mode)
                 setIsAdding(true)
               }}
+              onAddFolderAsIs={vi.fn()}
               onStopScan={vi.fn()}
             />
           </Dialog>
