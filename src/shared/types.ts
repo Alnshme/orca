@@ -2612,6 +2612,10 @@ export type GlobalSettings = {
   /** Experimental: native chat surface for Claude/Codex terminal sessions.
    *  Off by default while the desktop UX is still being exercised. */
   experimentalNativeChat?: boolean
+  /** Global system-wide hotkey to show/hide the Orca window. Uses Electron
+   *  accelerator format (e.g. "Alt+Space" on macOS/Linux, "Alt+Space" on
+   *  Windows). Empty string means no global hotkey is registered. */
+  globalHotkey?: string
   /** Extra launcher rows for the worktree "Open in" submenu. VS Code is always shown first. */
   openInApplications?: OpenInApplication[]
   /** Deprecated: migration/backward-compat only. Use PersistedUIState.rightSidebarOpen. */
