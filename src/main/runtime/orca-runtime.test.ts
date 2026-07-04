@@ -857,6 +857,7 @@ class InMemoryOrchestrationMessages {
     priority?: MessagePriority
     threadId?: string
     payload?: string
+    workspaceKey?: string | null
   }): MessageRow {
     this.sequence += 1
     const row: MessageRow = {
@@ -872,7 +873,8 @@ class InMemoryOrchestrationMessages {
       read: 0,
       sequence: this.sequence,
       created_at: '1970-01-01 00:00:00',
-      delivered_at: null
+      delivered_at: null,
+      workspace_key: msg.workspaceKey ?? null
     }
     this.messages.push(row)
     return row
@@ -2084,6 +2086,18 @@ describe('OrcaRuntimeService', () => {
     const runtime = new OrcaRuntimeService(store)
 
     await expect(runtime.showManagedWorktree('active')).rejects.toThrow('selector_not_found')
+  })
+
+  it('only uses global orchestration scope when the selector is omitted', async () => {
+    const runtime = new OrcaRuntimeService(store)
+
+    await expect(runtime.resolveWorkspaceKeyForSelector()).resolves.toBeNull()
+    await expect(runtime.resolveWorkspaceKeyForSelector(`id:${TEST_WORKTREE_ID}`)).resolves.toBe(
+      `worktree:${TEST_WORKTREE_ID}`
+    )
+    await expect(runtime.resolveWorkspaceKeyForSelector('branch:missing')).rejects.toThrow(
+      'selector_not_found'
+    )
   })
 
   it('does not resolve the floating-terminal sentinel as a managed worktree', async () => {
