@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { LoaderCircle } from 'lucide-react'
 import { toast } from 'sonner'
 import { Input } from '@/components/ui/input'
@@ -6,6 +7,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { cn } from '@/lib/utils'
 import { isImeCompositionKeyDown } from '@/lib/ime-composition-keyboard-event'
 import { translate } from '@/i18n/i18n'
+import { useFieldEditorAnchorRect } from './worktree-title-field-editor-rect'
 
 export type WorktreeTitleRenameCommit = { kind: 'cancel' } | { kind: 'save'; displayName: string }
 
@@ -26,15 +28,21 @@ export function isWorktreeTitleTruncated(
   return element.scrollWidth > element.clientWidth
 }
 
+// Why: the bordered field sits 6px (px-1.5) wider than the title text on each
+// side; the body-portaled editor reproduces that overhang around its anchor box.
+const FIELD_EDITOR_OVERHANG_PX = 6
+
 type WorktreeTitleInlineRenameProps = {
   displayName: string
   disabled?: boolean
   showUnreadEmphasis?: boolean
   dimReadTitle?: boolean
+  editingPresentation?: 'text' | 'field'
   className?: string
   editingClassName?: string
   inputClassName?: string
   titleWrapper?: (title: React.ReactElement) => React.ReactElement
+  wrapTitle?: boolean
   onEditingChange?: (editing: boolean) => void
   onRename: (displayName: string) => Promise<void> | void
   // Why: lets a parent (e.g. the workspace.rename shortcut via WorktreeCard)
@@ -42,6 +50,10 @@ type WorktreeTitleInlineRenameProps = {
   // onBeginEditingConsumed so the request fires exactly once.
   beginEditing?: boolean
   onBeginEditingConsumed?: () => void
+  // Why: the inline text row selects all for a one-keystroke replace; the hovercard
+  // field defaults to caret-at-end. A pointer parked over a fresh selection makes
+  // macOS flip between the I-beam and the drag-selection arrow. Callers can override.
+  selectOnFocus?: boolean
 }
 
 export function WorktreeTitleInlineRename({
@@ -49,30 +61,55 @@ export function WorktreeTitleInlineRename({
   disabled = false,
   showUnreadEmphasis = false,
   dimReadTitle = false,
+  editingPresentation = 'text',
   className,
   editingClassName,
   inputClassName,
   titleWrapper,
+  wrapTitle = false,
   onEditingChange,
   onRename,
   beginEditing = false,
-  onBeginEditingConsumed
+  onBeginEditingConsumed,
+  selectOnFocus = editingPresentation !== 'field'
 }: WorktreeTitleInlineRenameProps): React.JSX.Element {
   const editingRef = useRef(false)
   const savingRef = useRef(false)
   const mountedRef = useRef(true)
+  const onEditingChangeRef = useRef(onEditingChange)
   const titleElementRef = useRef<HTMLSpanElement | null>(null)
   const titleResizeObserverRef = useRef<ResizeObserver | null>(null)
   const removeTitleResizeListenerRef = useRef<(() => void) | null>(null)
+  const renameFocusFrameRef = useRef<number | null>(null)
   const [editing, setEditing] = useState(false)
   const [value, setValue] = useState(displayName)
   const [saving, setSaving] = useState(false)
   const [titleTruncated, setTitleTruncated] = useState(false)
 
+  onEditingChangeRef.current = onEditingChange
+
+  useEffect(() => {
+    return () => {
+      if (!editingRef.current) {
+        return
+      }
+      editingRef.current = false
+      // Why: hovercards keep themselves mounted while renaming; if the title
+      // unmounts after a save, the parent still needs the editing latch cleared.
+      onEditingChangeRef.current?.(false)
+    }
+  }, [])
+
   const measureTitleTruncated = useCallback((element: HTMLSpanElement | null) => {
     const nextTruncated = element ? isWorktreeTitleTruncated(element) : false
     setTitleTruncated((current) => (current === nextTruncated ? current : nextTruncated))
   }, [])
+
+  // Why: the field editor (hovercard) is portaled onto the document body so its
+  // input escapes Radix's fixed, GPU-composited panel (cursor-flicker fix, see
+  // the editing render). Track the in-flow anchor so the portal stays pinned.
+  const isFieldEditing = editing && editingPresentation === 'field'
+  const fieldEditorRect = useFieldEditorAnchorRect(isFieldEditing, titleElementRef)
 
   const handleRootRef = useCallback(
     (node: HTMLSpanElement | null): void => {
@@ -109,6 +146,14 @@ export function WorktreeTitleInlineRename({
   )
 
   const titleElementKey = `${displayName}:${showUnreadEmphasis ? 'unread' : 'read'}`
+  // Why: the sidebar row needs a text-only editor to avoid layout jumps; the
+  // hovercard can use a compact field that reads more like native rename UI.
+  const editingInputClassName =
+    editingPresentation === 'field'
+      ? 'h-6 rounded-sm border border-input bg-input/40 px-1.5 py-0 shadow-xs selection:bg-[Highlight] selection:text-[HighlightText] focus-visible:border-ring focus-visible:ring-[1px] focus-visible:ring-ring/50 dark:bg-input/30'
+      : 'h-[1lh] rounded-none border-0 !border-transparent !bg-transparent p-0 !shadow-none focus-visible:border-transparent focus-visible:ring-0 focus-visible:outline-none dark:!bg-transparent'
+  const savingInputClassName = editingPresentation === 'field' ? 'pr-6' : 'pr-4'
+  const savingSpinnerClassName = editingPresentation === 'field' ? 'right-1.5' : 'right-0'
 
   const setEditingMode = useCallback(
     (nextEditing: boolean) => {
@@ -126,14 +171,38 @@ export function WorktreeTitleInlineRename({
     [measureTitleTruncated, onEditingChange]
   )
 
-  const handleInputRef = useCallback((input: HTMLInputElement | null) => {
-    if (!input) {
+  const clearRenameFocusFrame = useCallback(() => {
+    if (renameFocusFrameRef.current === null) {
       return
     }
-    input.focus()
-    // Why: double-click rename should make replacing the workspace title a one-keystroke action.
-    input.select()
+    cancelAnimationFrame(renameFocusFrameRef.current)
+    renameFocusFrameRef.current = null
   }, [])
+
+  useEffect(() => () => clearRenameFocusFrame(), [clearRenameFocusFrame])
+
+  const handleInputRef = useCallback(
+    (input: HTMLInputElement | null) => {
+      clearRenameFocusFrame()
+      if (!input || !editing) {
+        return
+      }
+      // Why: defer focus until after the opening double-click finishes so
+      // intentional select-all wins over the browser's initiating click target.
+      renameFocusFrameRef.current = requestAnimationFrame(() => {
+        renameFocusFrameRef.current = null
+        input.focus()
+        if (selectOnFocus) {
+          // Why: double-click rename should make replacing the workspace title a one-keystroke action.
+          input.select()
+          return
+        }
+        const caret = input.value.length
+        input.setSelectionRange(caret, caret)
+      })
+    },
+    [clearRenameFocusFrame, editing, selectOnFocus]
+  )
 
   // Why: open the editor when a parent requests it (the workspace.rename
   // shortcut). Always consume the request so the parent's trigger can't linger;
@@ -150,6 +219,8 @@ export function WorktreeTitleInlineRename({
     setEditing(true)
   }, [beginEditing, disabled, editing, displayName, onBeginEditingConsumed])
 
+  // Why: keep clicks/drags inside the editor from reaching the card (select,
+  // drag-to-reorder, open); the editor never wants those card behaviors.
   const stopCardEvent = useCallback((event: React.SyntheticEvent) => {
     event.stopPropagation()
   }, [])
@@ -229,6 +300,86 @@ export function WorktreeTitleInlineRename({
   )
 
   if (editing) {
+    const editorInput = (
+      <Input
+        ref={handleInputRef}
+        value={value}
+        style={isFieldEditing ? undefined : { font: 'inherit' }}
+        disabled={saving}
+        spellCheck={false}
+        aria-label={translate(
+          'auto.components.sidebar.WorktreeTitleInlineRename.bff3bdd00c',
+          'Rename workspace'
+        )}
+        data-worktree-title-rename-input="true"
+        onChange={(event) => setValue(event.target.value)}
+        onBlur={() => void commitRename()}
+        onClick={stopCardEvent}
+        onDoubleClick={stopCardEvent}
+        onMouseDown={stopCardEvent}
+        onPointerDown={stopCardEvent}
+        onKeyDown={handleKeyDown}
+        className={cn(
+          'min-w-0 cursor-text truncate text-foreground outline-none select-text',
+          isFieldEditing
+            ? 'w-full text-[13px] font-semibold leading-snug'
+            : 'col-start-1 row-start-1',
+          editingInputClassName,
+          saving && savingInputClassName,
+          inputClassName
+        )}
+      />
+    )
+    const savingSpinner = saving ? (
+      <LoaderCircle
+        className={cn(
+          'pointer-events-none absolute top-1/2 size-3 -translate-y-1/2 animate-spin text-muted-foreground',
+          savingSpinnerClassName
+        )}
+      />
+    ) : null
+
+    // Why: the field editor lives on the document body, not in Radix's fixed,
+    // GPU-composited hover panel — Chromium paints a stale default cursor over
+    // inputs on a composited fixed layer during fast pointer motion, which is the
+    // reported I-beam/arrow flicker. An invisible in-flow anchor holds the title
+    // slot; the portaled editor is pinned over it via the tracked box.
+    if (isFieldEditing) {
+      return (
+        <>
+          <span
+            key={`editing:${titleElementKey}`}
+            ref={handleRootRef}
+            className={cn(
+              'invisible block min-w-0 truncate text-[13px] font-semibold leading-snug',
+              className
+            )}
+            data-worktree-title-inline-rename="editing"
+            aria-hidden="true"
+          >
+            {displayName}
+          </span>
+          {fieldEditorRect && typeof document !== 'undefined'
+            ? createPortal(
+                <span
+                  className="absolute z-[60] block leading-snug"
+                  style={{
+                    left: fieldEditorRect.left - FIELD_EDITOR_OVERHANG_PX,
+                    top: fieldEditorRect.top,
+                    width: fieldEditorRect.width + FIELD_EDITOR_OVERHANG_PX * 2
+                  }}
+                  data-worktree-title-rename-portal=""
+                >
+                  {editorInput}
+                  {savingSpinner}
+                </span>,
+                document.body
+              )
+            : null}
+        </>
+      )
+    }
+
     return (
       <span
         key={`editing:${titleElementKey}`}
@@ -242,37 +393,13 @@ export function WorktreeTitleInlineRename({
         data-worktree-title-inline-rename="editing"
       >
         <span
-          className="invisible col-start-1 row-start-1 min-w-0 truncate whitespace-pre"
+          className="pointer-events-none invisible col-start-1 row-start-1 min-w-0 truncate whitespace-pre"
           aria-hidden="true"
         >
           {displayName}
         </span>
-        <Input
-          ref={handleInputRef}
-          value={value}
-          style={{ font: 'inherit' }}
-          disabled={saving}
-          aria-label={translate(
-            'auto.components.sidebar.WorktreeTitleInlineRename.bff3bdd00c',
-            'Rename workspace'
-          )}
-          data-worktree-title-rename-input="true"
-          onChange={(event) => setValue(event.target.value)}
-          onBlur={() => void commitRename()}
-          onClick={stopCardEvent}
-          onDoubleClick={stopCardEvent}
-          onPointerDown={stopCardEvent}
-          onKeyDown={handleKeyDown}
-          className={cn(
-            'col-start-1 row-start-1 h-[1lh] min-w-0 select-text truncate rounded-none border-0 !border-transparent !bg-transparent p-0 text-foreground !shadow-none outline-none dark:!bg-transparent',
-            'focus-visible:border-transparent focus-visible:ring-0 focus-visible:outline-none',
-            saving && 'pr-4',
-            inputClassName
-          )}
-        />
-        {saving ? (
-          <LoaderCircle className="pointer-events-none absolute right-0 top-1/2 size-3 -translate-y-1/2 animate-spin text-muted-foreground" />
-        ) : null}
+        {editorInput}
+        {savingSpinner}
       </span>
     )
   }
@@ -288,7 +415,8 @@ export function WorktreeTitleInlineRename({
       key={`title:${titleElementKey}`}
       ref={handleRootRef}
       className={cn(
-        'block min-w-0 truncate leading-tight focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-worktree-sidebar-ring',
+        'block min-w-0 leading-tight focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-worktree-sidebar-ring',
+        wrapTitle ? 'break-words whitespace-normal' : 'truncate',
         titleEmphasisClassName,
         className
       )}
@@ -310,7 +438,7 @@ export function WorktreeTitleInlineRename({
     return titleWrapper(title)
   }
 
-  if (!titleTruncated) {
+  if (wrapTitle || !titleTruncated) {
     return title
   }
 

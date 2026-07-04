@@ -94,6 +94,9 @@ describe('WorktreeCardDetailsHover interactions', () => {
       root.unmount()
     })
     container.remove()
+    document
+      .querySelectorAll('[data-worktree-title-rename-portal]')
+      .forEach((node) => node.remove())
     interactionMocks.hoverOpen = false
     interactionMocks.reviewMenuOpen = false
     interactionMocks.onHoverOpenChange = undefined
@@ -138,6 +141,26 @@ describe('WorktreeCardDetailsHover interactions', () => {
     return onUnlinkReview
   }
 
+  function renderEditableHover(onRenameWorkspaceTitle = vi.fn()): ReturnType<typeof vi.fn> {
+    container = document.createElement('div')
+    root = createRoot(container)
+    act(() => {
+      root.render(
+        <WorktreeCardDetailsHover
+          issue={null}
+          linearIssue={null}
+          review={null}
+          comment={null}
+          workspaceTitle="Editable hover title"
+          onRenameWorkspaceTitle={onRenameWorkspaceTitle}
+        >
+          <span>Workspace card</span>
+        </WorktreeCardDetailsHover>
+      )
+    })
+    return onRenameWorkspaceTitle
+  }
+
   it('defers hover close while the review menu is open', () => {
     renderHover()
 
@@ -175,6 +198,76 @@ describe('WorktreeCardDetailsHover interactions', () => {
     })
 
     expect(container.textContent).not.toContain('More PR actions')
+  })
+
+  it('keeps the hover mounted while the workspace title is being edited', () => {
+    renderEditableHover()
+
+    act(() => {
+      interactionMocks.onHoverOpenChange?.(true)
+    })
+    const identityHeader = container.querySelector('[data-worktree-hover-identity-header]')
+    const title = container.querySelector('[data-worktree-title-inline-rename]')
+
+    expect(identityHeader?.className).toContain('cursor-text')
+    expect(title?.className).toContain('cursor-text')
+
+    act(() => {
+      title?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
+    })
+    // Why: the field editor is portaled onto document.body to escape the fixed,
+    // GPU-composited hover panel (cursor-flicker fix); an invisible in-flow anchor
+    // holds the title slot inside the panel.
+    const input = document.querySelector('[data-worktree-title-rename-input]')
+    const editingAnchor = container.querySelector('[data-worktree-title-inline-rename="editing"]')
+    const portal = document.querySelector('[data-worktree-title-rename-portal]')
+
+    expect(identityHeader?.className).toContain('cursor-text')
+    expect(editingAnchor?.className).toContain('invisible')
+    expect(portal).not.toBeNull()
+    expect(input).not.toBeNull()
+    expect(input?.className).toContain('cursor-text')
+    expect(input?.className).toContain('select-text')
+    expect(input?.className).not.toContain('select-none')
+    expect(input?.getAttribute('draggable')).toBeNull()
+    expect(input?.className).toContain('bg-input/40')
+    expect(input?.className).toContain('rounded-sm')
+    expect(input?.className).toContain('selection:bg-[Highlight]')
+    expect(input?.className).toContain('focus-visible:ring-[1px]')
+
+    const dragStart = new DragEvent('dragstart', { bubbles: true, cancelable: true })
+
+    act(() => {
+      input?.dispatchEvent(dragStart)
+    })
+
+    expect(dragStart.defaultPrevented).toBe(false)
+
+    const doubleClick = new MouseEvent('dblclick', { bubbles: true, cancelable: true })
+
+    act(() => {
+      input?.dispatchEvent(doubleClick)
+    })
+
+    expect(doubleClick.defaultPrevented).toBe(false)
+
+    act(() => {
+      interactionMocks.onHoverOpenChange?.(false)
+    })
+
+    expect(container.querySelector('[data-hover-open]')?.getAttribute('data-hover-open')).toBe(
+      'true'
+    )
+
+    act(() => {
+      input?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      )
+    })
+
+    expect(container.querySelector('[data-hover-open]')?.getAttribute('data-hover-open')).toBe(
+      'false'
+    )
   })
 
   it('invokes unlink and closes the hover from the menu item', () => {
