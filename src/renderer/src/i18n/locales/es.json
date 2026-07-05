@@ -12396,11 +12396,16 @@
         "noSkills": "Sin habilidades coincidentes",
         "localAttachmentUnsupported": "Los archivos adjuntos locales no están disponibles para sesiones remotas.",
         "removeAttachment": "Quitar archivo adjunto",
-        "pastedImageLabel": "Imagen pegada"
+        "pastedImageLabel": "Imagen pegada",
+        "pendingApproval": "Resuelve la aprobación anterior para continuar.",
+        "pendingQuestion": "Usa el panel de preguntas anterior para responder.",
+        "noCommands": "Sin comandos coincidentes",
+        "mentionAction": "Referenciar un archivo o ruta"
       },
       "tool": {
         "running": "Ejecutando…",
-        "result": "Resultado"
+        "result": "Resultado",
+        "failed": "Falló"
       },
       "status": {
         "responding": "El agente está respondiendo"
@@ -12442,13 +12447,19 @@
         "otherPlaceholder": "Escribe tu respuesta",
         "cancel": "Cancelar",
         "send": "Enviar respuesta",
-        "next": "Siguiente"
+        "next": "Siguiente",
+        "pending": "Pregunta pendiente",
+        "progress": "{{value0}}/{{value1}}",
+        "multiSelectHint": "Selecciona todas las opciones que correspondan."
       },
       "approval": {
         "title": "¿Permitir {{value0}}?",
         "allow": "Permitir",
-        "deny": "Denegar"
-      }
+        "deny": "Denegar",
+        "pending": "Aprobación pendiente"
+      },
+      "showLessMessage": "Mostrar menos",
+      "showFullMessage": "Mostrar mensaje completo"
     },
     "tab": {
       "bar": {

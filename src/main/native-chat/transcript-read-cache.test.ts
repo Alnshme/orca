@@ -22,8 +22,10 @@ import {
   clearNativeChatTranscriptCache,
   readNativeChatTranscriptCached
 } from './transcript-read-cache'
+import { installNativeChatTestHome } from './native-chat-test-home'
 
 let tempRoots: string[] = []
+let restoreTestHome: (() => void) | null = null
 
 function jsonLines(records: unknown[]): string {
   return records.map((record) => JSON.stringify(record)).join('\n')
@@ -42,7 +44,8 @@ async function seedSession(sessionId: string, turns: number): Promise<string> {
   }))
   const filePath = join(projectDir, `${sessionId}.jsonl`)
   await writeFile(filePath, jsonLines(records))
-  process.env.HOME = root
+  restoreTestHome?.()
+  restoreTestHome = installNativeChatTestHome(root)
   return filePath
 }
 
@@ -52,6 +55,8 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
+  restoreTestHome?.()
+  restoreTestHome = null
   await Promise.all(tempRoots.map((root) => rm(root, { recursive: true, force: true })))
   tempRoots = []
 })
