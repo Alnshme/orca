@@ -11,6 +11,7 @@ import { runSleepWorktree } from '@/components/sidebar/sleep-worktree-flow'
 import { OPEN_WORKSPACE_BOARD_EVENT } from '@/components/sidebar/useWorkspaceBoardPanel'
 import {
   BACKGROUND_MOUNT_TERMINAL_WORKTREE_EVENT,
+  REQUEST_CLOSE_SELECTED_VISIBLE_TABS_EVENT,
   SPLIT_TERMINAL_PANE_EVENT,
   CLOSE_TERMINAL_PANE_EVENT
 } from '@/constants/terminal'
@@ -2410,6 +2411,13 @@ export function useIpcEvents(): void {
       window.api.ui.onCloseActiveTab(() => {
         if (isEmptyFloatingWorkspacePanelVisible()) {
           window.dispatchEvent(new Event(TOGGLE_FLOATING_TERMINAL_EVENT))
+          return
+        }
+        const selectedTabsCloseRequest = new Event(REQUEST_CLOSE_SELECTED_VISIBLE_TABS_EVENT, {
+          cancelable: true
+        })
+        window.dispatchEvent(selectedTabsCloseRequest)
+        if (selectedTabsCloseRequest.defaultPrevented) {
           return
         }
         const store = useAppStore.getState()
