@@ -37,7 +37,7 @@ type AppearanceInterfaceSectionProps = {
   updateSettings: (updates: Partial<GlobalSettings>) => void
   applyTheme: (theme: 'system' | 'dark' | 'light') => void
   fontSuggestions: string[]
-  isDesktopWindows: boolean
+  isDesktopTraySupported: boolean
   forceVisiblePrimary?: boolean
 }
 
@@ -46,7 +46,7 @@ export function AppearanceInterfaceSection({
   updateSettings,
   applyTheme,
   fontSuggestions,
-  isDesktopWindows,
+  isDesktopTraySupported,
   forceVisiblePrimary = false
 }: AppearanceInterfaceSectionProps): React.JSX.Element {
   const searchQuery = useAppStore((state) => state.settingsSearchQuery)
@@ -63,7 +63,7 @@ export function AppearanceInterfaceSection({
   const advancedEntries = [
     ...(SHOW_UI_LANGUAGE_SETTING ? getLanguageEntries() : []),
     ...getTitlebarEntries(),
-    ...getSystemTrayEntries({ showSystemTray: isDesktopWindows })
+    ...getSystemTrayEntries({ showSystemTray: isDesktopTraySupported })
   ]
   const showAdvanced = !isSearching || matchesSettingsSearch(searchQuery, advancedEntries)
 
@@ -206,7 +206,7 @@ export function AppearanceInterfaceSection({
               />
             </SearchableSetting>
 
-            {isDesktopWindows ? (
+            {isDesktopTraySupported ? (
               <SearchableSetting
                 title={translate(
                   'auto.components.settings.AppearancePane.2edf606c46',
