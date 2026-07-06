@@ -3253,6 +3253,8 @@ export type PersistedUIState = {
   _minimaxStatusBarDefaultAdded?: boolean
   statusBarItems: StatusBarItem[]
   statusBarVisible: boolean
+  /** Show session-usage percentages as used instead of remaining. */
+  usageShowUsed?: boolean
   dismissedUpdateVersion: string | null
   lastUpdateCheckAt: number | null
   pendingUpdateNudgeId?: string | null
