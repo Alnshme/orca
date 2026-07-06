@@ -1412,6 +1412,7 @@ function sanitizeRepoUpdatesForPersistence<
       | 'upstream'
       | 'gitRemoteIdentity'
       | 'worktreeBasePath'
+      | 'worktreeLocationMode'
       | 'projectHostSetupMethod'
       | 'forkSyncMode'
     >
@@ -1457,6 +1458,14 @@ function sanitizeRepoUpdatesForPersistence<
     } else {
       delete sanitized.worktreeBasePath
     }
+  }
+  if (
+    'worktreeLocationMode' in sanitized &&
+    sanitized.worktreeLocationMode !== undefined &&
+    sanitized.worktreeLocationMode !== 'sibling' &&
+    sanitized.worktreeLocationMode !== 'nested'
+  ) {
+    delete sanitized.worktreeLocationMode
   }
   if ('projectHostSetupMethod' in sanitized) {
     const setupMethod = sanitizeRepoProjectHostSetupMethod(sanitized.projectHostSetupMethod)
@@ -4206,6 +4215,7 @@ export class Store {
         | 'hookSettings'
         | 'worktreeBaseRef'
         | 'worktreeBasePath'
+        | 'worktreeLocationMode'
         | 'kind'
         | 'symlinkPaths'
         | 'issueSourcePreference'
@@ -4262,6 +4272,13 @@ export class Store {
     if ('worktreeBasePath' in sanitizedUpdates && sanitizedUpdates.worktreeBasePath === undefined) {
       delete repo.worktreeBasePath
       delete sanitizedUpdates.worktreeBasePath
+    }
+    if (
+      'worktreeLocationMode' in sanitizedUpdates &&
+      sanitizedUpdates.worktreeLocationMode === undefined
+    ) {
+      delete repo.worktreeLocationMode
+      delete sanitizedUpdates.worktreeLocationMode
     }
     if (
       'externalWorktreeVisibility' in sanitizedUpdates &&
@@ -4395,6 +4412,7 @@ export class Store {
       sourceControlAi: rawSourceControlAi,
       projectHostSetupMethod: rawProjectHostSetupMethod,
       forkSyncMode: rawForkSyncMode,
+      worktreeLocationMode: rawWorktreeLocationMode,
       ...repoWithoutIcon
     } = repo
     const repoIcon = sanitizeRepoIcon(rawRepoIcon)
@@ -4403,6 +4421,12 @@ export class Store {
     const sourceControlAi = normalizeRepoSourceControlAiOverrides(rawSourceControlAi)
     const projectHostSetupMethod = sanitizeRepoProjectHostSetupMethod(rawProjectHostSetupMethod)
     const forkSyncMode = sanitizeForkSyncMode(rawForkSyncMode)
+    // Why: writes are guarded, but a malformed on-disk value must not survive a
+    // reload — normalize unknown modes to undefined so the global default applies.
+    const worktreeLocationMode =
+      rawWorktreeLocationMode === 'sibling' || rawWorktreeLocationMode === 'nested'
+        ? rawWorktreeLocationMode
+        : undefined
     // Why: username resolution spawns git/gh subprocesses, so it must never
     // run inside hydration — the first getRepos() of a launch executes on the
     // Electron main thread and a stuck probe froze startup for minutes on
@@ -4421,6 +4445,7 @@ export class Store {
       ...(sourceControlAi !== undefined ? { sourceControlAi } : {}),
       ...(projectHostSetupMethod !== undefined ? { projectHostSetupMethod } : {}),
       ...(forkSyncMode !== undefined ? { forkSyncMode } : {}),
+      ...(worktreeLocationMode !== undefined ? { worktreeLocationMode } : {}),
       kind: isFolderRepo(repo) ? 'folder' : 'git',
       gitUsername,
       hookSettings: {
