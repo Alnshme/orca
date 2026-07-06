@@ -36,6 +36,7 @@ vi.mock('../app-icon', () => ({
 type TrayModule = typeof SystemTrayModule
 
 const originalPlatform = process.platform
+const trayPlatforms = ['win32', 'linux'] as const
 
 function setPlatform(platform: NodeJS.Platform): void {
   Object.defineProperty(process, 'platform', { value: platform, configurable: true })
@@ -64,44 +65,50 @@ afterEach(() => {
 })
 
 describe('createSystemTray', () => {
-  it('creates a tray with an Orca tooltip and Open/Quit menu on win32', async () => {
-    setPlatform('win32')
-    const { createSystemTray } = await loadModule()
-    const onOpen = vi.fn()
-    const onQuit = vi.fn()
+  it.each(trayPlatforms)(
+    'creates a tray with an Orca tooltip and Open/Quit menu on %s',
+    async (platform) => {
+      setPlatform(platform)
+      const { createSystemTray } = await loadModule()
+      const onOpen = vi.fn()
+      const onQuit = vi.fn()
 
-    const tray = createSystemTray({ appIcon: 'classic', onOpen, onQuit })
+      const tray = createSystemTray({ appIcon: 'classic', onOpen, onQuit })
 
-    expect(tray).not.toBeNull()
-    expect(trayInstances).toHaveLength(1)
-    expect(trayInstances[0].image).toBe(resizedImage)
-    expect(trayInstances[0].setToolTip).toHaveBeenCalledWith('Orca')
-    const items = builtMenuItems()
-    expect(items.map((i) => i.label)).toEqual(['Open Orca', undefined, 'Quit'])
-    expect(items[1].type).toBe('separator')
-  })
+      expect(tray).not.toBeNull()
+      expect(trayInstances).toHaveLength(1)
+      expect(trayInstances[0].image).toBe(resizedImage)
+      expect(trayInstances[0].setToolTip).toHaveBeenCalledWith('Orca')
+      const items = builtMenuItems()
+      expect(items.map((i) => i.label)).toEqual(['Open Orca', undefined, 'Quit'])
+      expect(items[1].type).toBe('separator')
+    }
+  )
 
-  it('wires Open Orca, the tray click, and Quit to their callbacks', async () => {
-    setPlatform('win32')
-    const { createSystemTray } = await loadModule()
-    const onOpen = vi.fn()
-    const onQuit = vi.fn()
+  it.each(trayPlatforms)(
+    'wires Open Orca, the tray click, and Quit to their callbacks on %s',
+    async (platform) => {
+      setPlatform(platform)
+      const { createSystemTray } = await loadModule()
+      const onOpen = vi.fn()
+      const onQuit = vi.fn()
 
-    createSystemTray({ appIcon: 'classic', onOpen, onQuit })
+      createSystemTray({ appIcon: 'classic', onOpen, onQuit })
 
-    const items = builtMenuItems()
-    items.find((i) => i.label === 'Open Orca')?.click?.()
-    expect(onOpen).toHaveBeenCalledTimes(1)
+      const items = builtMenuItems()
+      items.find((i) => i.label === 'Open Orca')?.click?.()
+      expect(onOpen).toHaveBeenCalledTimes(1)
 
-    const clickHandler = trayInstances[0].on.mock.calls.find((c) => c[0] === 'click')?.[1] as
-      | (() => void)
-      | undefined
-    clickHandler?.()
-    expect(onOpen).toHaveBeenCalledTimes(2)
+      const clickHandler = trayInstances[0].on.mock.calls.find((c) => c[0] === 'click')?.[1] as
+        | (() => void)
+        | undefined
+      clickHandler?.()
+      expect(onOpen).toHaveBeenCalledTimes(2)
 
-    items.find((i) => i.label === 'Quit')?.click?.()
-    expect(onQuit).toHaveBeenCalledTimes(1)
-  })
+      items.find((i) => i.label === 'Quit')?.click?.()
+      expect(onQuit).toHaveBeenCalledTimes(1)
+    }
+  )
 
   it('is idempotent: a second call does not create a duplicate tray', async () => {
     setPlatform('win32')
@@ -115,7 +122,7 @@ describe('createSystemTray', () => {
     expect(second).toBe(first)
   })
 
-  it('is a no-op on non-win32 platforms', async () => {
+  it('is a no-op on unsupported platforms', async () => {
     setPlatform('darwin')
     const { createSystemTray } = await loadModule()
 

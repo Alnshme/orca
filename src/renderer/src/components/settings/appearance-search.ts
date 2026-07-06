@@ -235,9 +235,9 @@ type SystemTraySearchOptions = {
 function shouldShowSystemTrayEntries(options: SystemTraySearchOptions): boolean {
   return (
     options.showSystemTray ??
-    // Why: this setting controls Electron's Windows tray only. A Windows web
-    // browser can report win32, but it has no local tray to affect.
-    (getRendererAppPlatform() === 'win32' && !isWebClientLocation())
+    // Why: this setting controls Electron's desktop tray only. A browser can
+    // report the same platform, but it has no local tray to affect.
+    (getRendererAppPlatform() !== 'darwin' && !isWebClientLocation())
   )
 }
 

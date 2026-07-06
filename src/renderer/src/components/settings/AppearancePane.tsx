@@ -75,9 +75,9 @@ export function AppearancePane({
   const searchQuery = useAppStore((state) => state.settingsSearchQuery)
   const isSearching = normalizeSettingsSearchQuery(searchQuery).length > 0
   const isWebClient = isWebClientLocation()
-  // Why: the system tray behavior is desktop-Electron Windows-only; a Windows
-  // browser web client has no local tray to control.
-  const isDesktopWindows = getRendererAppPlatform() === 'win32' && !isWebClient
+  // Why: the system tray behavior is desktop-Electron only; a browser web
+  // client has no local tray to control.
+  const isDesktopTraySupported = getRendererAppPlatform() !== 'darwin' && !isWebClient
 
   const [manuallyOpenSection, setManuallyOpenSection] = useState<AppearanceSectionKey | null>(
     'interface'
@@ -107,7 +107,7 @@ export function AppearancePane({
     ...getTypographyEntries(),
     ...(SHOW_UI_LANGUAGE_SETTING ? getLanguageEntries() : []),
     ...getTitlebarEntries(),
-    ...getSystemTrayEntries({ showSystemTray: isDesktopWindows })
+    ...getSystemTrayEntries({ showSystemTray: isDesktopTraySupported })
   ]
   const terminalSearchEntries = [
     { title: terminalTitle },
@@ -179,7 +179,7 @@ export function AppearancePane({
             updateSettings={updateSettings}
             applyTheme={applyTheme}
             fontSuggestions={fontSuggestions}
-            isDesktopWindows={isDesktopWindows}
+            isDesktopTraySupported={isDesktopTraySupported}
             forceVisiblePrimary={interfaceLabelMatches}
           />
         </AppearanceSection>

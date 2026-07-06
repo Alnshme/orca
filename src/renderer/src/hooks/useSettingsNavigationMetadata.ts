@@ -375,7 +375,7 @@ export function buildSettingsNavigationMetadata({
       icon: Palette,
       searchEntries: getAppearancePaneSearchEntries({
         showWarpImport: showDesktopOnlySettings,
-        showSystemTray: showDesktopOnlySettings && isWindows
+        showSystemTray: showDesktopOnlySettings && !isMac
       }),
       group: 'interface'
     },

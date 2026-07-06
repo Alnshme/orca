@@ -416,8 +416,8 @@ if (app.isPackaged && process.platform !== 'win32') {
 configureDevUserDataPath(is.dev)
 configureOrcaUserDataPathEnv()
 
-// Why: just past createMainWindow's win32 10s ready-to-show reveal fallback,
-// so a window revealed on that path still gets its tray icon.
+// Why: just past createMainWindow's ready-to-show reveal fallback, so a window
+// revealed on that path still gets its tray icon.
 const TRAY_CREATE_FALLBACK_MS = 12_000
 
 const startupDiagnosticsEnabled = isStartupDiagnosticsEnabled()
@@ -839,21 +839,18 @@ function openMainWindow(): BrowserWindow {
   })
   recordCrashBreadcrumb('main_window_created')
   logStartupMilestone('window-created')
-  // Why: new Tray() is a synchronous Shell_NotifyIcon call that can block for
-  // seconds while explorer.exe's notification area is busy (part of issue
-  // #7225's pre-paint stall), so create it after first paint. The timer
-  // fallback covers windows revealed without ready-to-show ever firing
-  // (createMainWindow's win32 10s reveal fallback) — those can still be
-  // hidden to the tray on close, so the icon must exist by then.
+  // Why: new Tray() can synchronously talk to the desktop shell, so create it
+  // after first paint. The timer fallback covers windows revealed without
+  // ready-to-show ever firing; those can still be hidden to the tray on close,
+  // so the icon must exist by then.
   let trayCreated = false
   const createSystemTrayDeferred = (): void => {
     if (trayCreated || window.isDestroyed() || isQuitting || !store) {
       return
     }
     trayCreated = true
-    // Why: Windows-only system tray. createSystemTray is idempotent and a
-    // no-op off win32, so calling it on each window open keeps exactly one
-    // live icon.
+    // Why: createSystemTray is idempotent and a no-op on unsupported platforms,
+    // so calling it on each window open keeps exactly one live icon.
     createSystemTray({
       appIcon: store.getSettings().appIcon,
       onOpen: showMainWindowFromTray,

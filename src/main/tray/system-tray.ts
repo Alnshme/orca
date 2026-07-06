@@ -15,17 +15,17 @@ type SystemTrayOptions = {
 // reference is kept, so hold it at module scope for the app's lifetime.
 let tray: Tray | null = null
 
-// Why: on Windows the notification area expects a 16px icon; the app icon PNG
-// is larger, so downscale to avoid a cropped/blurry tray glyph.
+// Why: tray hosts expect a small icon; the app icon PNG is larger, so downscale
+// to avoid a cropped/blurry tray glyph.
 const TRAY_ICON_SIZE = 16
 
 /**
- * Creates the Windows system tray icon. No-op on macOS/Linux. Idempotent: a
- * second call while a tray is alive returns the existing one instead of
- * stacking a duplicate ghost icon.
+ * Creates the system tray icon on supported desktop platforms. No-op on macOS.
+ * Idempotent: a second call while a tray is alive returns the existing one
+ * instead of stacking a duplicate ghost icon.
  */
 export function createSystemTray(opts: SystemTrayOptions): Tray | null {
-  if (process.platform !== 'win32') {
+  if (process.platform !== 'win32' && process.platform !== 'linux') {
     return null
   }
   if (tray && !tray.isDestroyed()) {
@@ -43,8 +43,8 @@ export function createSystemTray(opts: SystemTrayOptions): Tray | null {
     { label: translateMain('tray.quit', 'Quit'), click: () => opts.onQuit() }
   ])
   tray.setContextMenu(menu)
-  // Why: a left-click on the tray icon is the conventional Windows gesture to
-  // restore a minimized-to-tray app.
+  // Why: Windows emits tray clicks; Linux exposes this as a best-effort
+  // activation hook, while the Open menu item is the dependable restore path.
   tray.on('click', () => opts.onOpen())
   return tray
 }
