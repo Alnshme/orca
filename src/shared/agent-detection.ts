@@ -11,6 +11,8 @@ import {
   AGY_AGENT_NAME_RE,
   DROID_AGENT_NAME_RE,
   HERMES_AGENT_NAME_RE,
+  isQoderTerminalTitle,
+  QODER_TERMINAL_LABEL,
   titleHasAgentName,
   titleHasAnyLegacyAgentName
 } from './agent-name-token-match'
@@ -28,6 +30,9 @@ export {
   MAX_OSC_TITLE_CHARS
 } from './osc-title-extraction'
 export { isShellProcess } from './shell-process-detection'
+import { isGeminiTerminalTitle } from './gemini-terminal-title'
+
+export { isGeminiTerminalTitle } from './gemini-terminal-title'
 
 export type AgentStatus = 'working' | 'permission' | 'idle'
 
@@ -97,23 +102,6 @@ export const STRONG_WORKING_KEYWORDS_RE = new RegExp(
 // compounds like "is-working-cap" that `detectAgentStatusFromTitle` would
 // correctly refuse to classify as working.
 const STRONG_WORKING_KEYWORDS_RE_GLOBAL = new RegExp(STRONG_WORKING_KEYWORDS_RE.source, 'gi')
-export function isGeminiTerminalTitle(title: string): boolean {
-  // Why: Gemini OSC glyphs are stronger evidence than any cwd/session text.
-  if (
-    title.includes(GEMINI_PERMISSION) ||
-    title.includes(GEMINI_WORKING) ||
-    title.includes(GEMINI_SILENT_WORKING) ||
-    title.includes(GEMINI_IDLE)
-  ) {
-    return true
-  }
-  // Why: Pi/OMP titles include cwd/session text; substring matching made
-  // paths like "gemini-project" masquerade as Gemini CLI.
-  if (isPiAgentTitle(title)) {
-    return false
-  }
-  return titleHasAgentName(title, 'gemini')
-}
 
 export function isPiTerminalTitle(title: string): boolean {
   return isLegacyPiCompatibleTitle(title) && !containsBrailleSpinner(title)
@@ -324,6 +312,9 @@ export function getAgentLabel(title: string): string | null {
     title.startsWith('* ')
   ) {
     return 'Claude Code'
+  }
+  if (isQoderTerminalTitle(title)) {
+    return QODER_TERMINAL_LABEL
   }
   if (isGeminiTerminalTitle(title)) {
     return 'Gemini CLI'
