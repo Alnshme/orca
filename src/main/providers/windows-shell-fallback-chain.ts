@@ -13,6 +13,7 @@ export type WindowsShellSpawnAttempt = {
   shellArgs: string[]
   effectiveCwd: string
   validationCwd: string
+  projectCwd: string
   startupCommandDeliveredInShellArgs: boolean
 }
 
@@ -35,6 +36,7 @@ function toAttempt(
     shellArgs: resolved.shellArgs,
     effectiveCwd: resolved.effectiveCwd,
     validationCwd: resolved.validationCwd,
+    projectCwd: resolved.projectCwd,
     startupCommandDeliveredInShellArgs: resolved.startupCommandDeliveredInShellArgs === true
   }
 }

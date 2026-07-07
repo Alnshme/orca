@@ -29,6 +29,7 @@ import {
 } from '../providers/windows-shell-fallback-chain'
 import { isPwshAvailable } from '../pwsh'
 import { isHostCodexHomeForWsl, isWslCodexHomeForHost } from '../pty/codex-home-wsl-env'
+import { applyClaudeProjectDirEnv } from '../pty/claude-project-dir-env'
 import { removeInheritedNoColor } from '../pty/terminal-color-env'
 import { removeAppImageRuntimeEnv } from '../pty/appimage-terminal-env'
 import { parseWslPath } from '../wsl'
@@ -595,6 +596,7 @@ export function createPtySubprocess(opts: PtySubprocessOptions): SubprocessHandl
   const requestedCwd = opts.cwd || getDefaultCwd()
   let spawnCwd = requestedCwd
   let validationCwd = spawnCwd
+  let projectCwd = requestedCwd
 
   if (process.platform === 'win32') {
     const normalizedShellFamily = pathWin32.basename(shellPath).toLowerCase()
@@ -648,6 +650,7 @@ export function createPtySubprocess(opts: PtySubprocessOptions): SubprocessHandl
       shellArgs = primaryAttempt.shellArgs
       spawnCwd = primaryAttempt.effectiveCwd
       validationCwd = primaryAttempt.validationCwd
+      projectCwd = primaryAttempt.projectCwd
       startupCommandDeliveredInShellArgs = primaryAttempt.startupCommandDeliveredInShellArgs
     } else {
       const resolved = resolveWindowsShellLaunchArgs(
@@ -660,6 +663,7 @@ export function createPtySubprocess(opts: PtySubprocessOptions): SubprocessHandl
       shellArgs = resolved.shellArgs
       spawnCwd = resolved.effectiveCwd
       validationCwd = resolved.validationCwd
+      projectCwd = resolved.projectCwd
       startupCommandDeliveredInShellArgs = resolved.startupCommandDeliveredInShellArgs === true
     }
     if (isWindowsGitBashShellPath(shellPath)) {
@@ -693,6 +697,7 @@ export function createPtySubprocess(opts: PtySubprocessOptions): SubprocessHandl
             shellArgs = resolved.shellArgs
             spawnCwd = resolved.effectiveCwd
             validationCwd = resolved.validationCwd
+            projectCwd = resolved.projectCwd
             startupCommandDeliveredInShellArgs =
               resolved.startupCommandDeliveredInShellArgs === true
           }
@@ -760,7 +765,11 @@ export function createPtySubprocess(opts: PtySubprocessOptions): SubprocessHandl
     }
     shellArgs = shellLaunch?.args ?? ['-l']
   }
+  applyClaudeProjectDirEnv(env, projectCwd)
   seedPowerlevel10kWizardEnv(env, { envToDelete: opts.envToDelete })
+  if (process.platform === 'win32' && pathWin32.basename(shellPath).toLowerCase() === 'wsl.exe') {
+    addWslEnvKeys(env, ['CLAUDE_PROJECT_DIR'])
+  }
   if (
     env[POWERLEVEL10K_WIZARD_DISABLE_ENV] !== undefined &&
     process.platform === 'win32' &&

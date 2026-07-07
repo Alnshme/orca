@@ -38,6 +38,7 @@ import {
 } from './local-pty-shell-ready'
 import type { ShellReadySignal } from './local-pty-shell-ready'
 import { removeInheritedNoColor } from '../pty/terminal-color-env'
+import { CLAUDE_PROJECT_DIR_ENV_KEY, applyClaudeProjectDirEnv } from '../pty/claude-project-dir-env'
 import { removeAppImageRuntimeEnv } from '../pty/appimage-terminal-env'
 import { isHostCodexHomeForWsl, isWslCodexHomeForHost } from '../pty/codex-home-wsl-env'
 import { addWslEnvKeys } from '../wsl-env'
@@ -364,6 +365,7 @@ export class LocalPtyProvider implements IPtyProvider {
     let shellArgs: string[]
     let effectiveCwd: string
     let validationCwd: string
+    let projectCwd: string
     let startupCommandDeliveredInShellArgs = false
     let windowsFallbackAttempts: ReturnType<typeof buildWindowsPowerShellSpawnAttempts> = []
     let shellReadyLaunch: ReturnType<typeof getShellReadyLaunchConfig> | null = null
@@ -376,6 +378,7 @@ export class LocalPtyProvider implements IPtyProvider {
       shellArgs = resolved.shellArgs
       effectiveCwd = resolved.effectiveCwd
       validationCwd = resolved.validationCwd
+      projectCwd = resolved.projectCwd
     } else if (process.platform === 'win32') {
       // Why: shellOverride lets a single tab open in a different shell than the
       // persisted default (e.g. "New WSL terminal" from the "+" submenu) without
@@ -438,6 +441,7 @@ export class LocalPtyProvider implements IPtyProvider {
         shellArgs = primaryAttempt.shellArgs
         effectiveCwd = primaryAttempt.effectiveCwd
         validationCwd = primaryAttempt.validationCwd
+        projectCwd = primaryAttempt.projectCwd
         startupCommandDeliveredInShellArgs = primaryAttempt.startupCommandDeliveredInShellArgs
       } else {
         const resolved = resolveWindowsShellLaunchArgs(
@@ -450,6 +454,7 @@ export class LocalPtyProvider implements IPtyProvider {
         shellArgs = resolved.shellArgs
         effectiveCwd = resolved.effectiveCwd
         validationCwd = resolved.validationCwd
+        projectCwd = resolved.projectCwd
         startupCommandDeliveredInShellArgs = resolved.startupCommandDeliveredInShellArgs === true
       }
     } else {
@@ -457,6 +462,7 @@ export class LocalPtyProvider implements IPtyProvider {
       shellArgs = ['-l']
       effectiveCwd = cwd
       validationCwd = cwd
+      projectCwd = cwd
     }
 
     ensureNodePtySpawnHelperExecutable()
@@ -549,6 +555,7 @@ export class LocalPtyProvider implements IPtyProvider {
               shellArgs = resolved.shellArgs
               effectiveCwd = resolved.effectiveCwd
               validationCwd = resolved.validationCwd
+              projectCwd = resolved.projectCwd
               startupCommandDeliveredInShellArgs =
                 resolved.startupCommandDeliveredInShellArgs === true
             }
@@ -574,7 +581,15 @@ export class LocalPtyProvider implements IPtyProvider {
         delete finalEnv.ORCA_CODEX_HOME
       }
     }
+    applyClaudeProjectDirEnv(finalEnv, projectCwd)
     seedPowerlevel10kWizardEnv(finalEnv, { envToDelete: args.envToDelete })
+    if (
+      finalEnv[CLAUDE_PROJECT_DIR_ENV_KEY] &&
+      process.platform === 'win32' &&
+      pathWin32.basename(shellPath).toLowerCase() === 'wsl.exe'
+    ) {
+      addWslEnvKeys(finalEnv, [CLAUDE_PROJECT_DIR_ENV_KEY])
+    }
     if (
       finalEnv[POWERLEVEL10K_WIZARD_DISABLE_ENV] !== undefined &&
       process.platform === 'win32' &&
