@@ -32,6 +32,7 @@ export type PtyConnectResult = {
   sessionExpired?: boolean
   coldRestore?: { scrollback: string; cwd: string }
   replay?: string
+  startupCwdFallback?: { kind: 'worktree'; cwd: string }
 }
 
 type PtyCallbacks = {
@@ -85,6 +86,7 @@ export type PtyTransport = {
 
 export type IpcPtyTransportOptions = {
   cwd?: string
+  cwdFallback?: 'worktree'
   env?: Record<string, string>
   command?: string
   launchConfig?: SleepingAgentLaunchConfig
