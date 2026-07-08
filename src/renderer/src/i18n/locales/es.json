@@ -1173,7 +1173,8 @@
         "noRunTargets": "No hay destinos de ejecución listos para este proyecto.",
         "perWorkspaceEnvHint": "Provisiona un entorno bajo demanda a partir de una receta",
         "branchName": "Nombre de rama",
-        "branchNamePlaceholder": "feature/my-branch"
+        "branchNamePlaceholder": "feature/my-branch",
+        "baseBranch": "Base branch"
       },
       "NewWorkspaceComposerModal": {
         "createWorktree": "Crear worktree",
@@ -12389,6 +12390,16 @@
       "nativeChat": {
         "contextMenu": {
           "copy": "Copiar"
+        }
+      },
+      "newWorkspace": {
+        "BaseBranchPicker": {
+          "defaultBranch": "{{value0}} (default)",
+          "projectDefault": "Project default",
+          "branchFrom": "Branch from",
+          "searchBranches": "Search repo branches...",
+          "searchingBranches": "Searching branches...",
+          "noBranchesFound": "No branches found."
         }
       }
     },
